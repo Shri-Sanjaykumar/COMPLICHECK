@@ -1,0 +1,564 @@
+"""Structured & Generic Document Upload, Metadata Tagging, AI Classification & Evaluation APIs."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.integrations.ai_adapter import (
+    evaluate_document_paragraphs,
+    suggest_document_classification,
+)
+from app.integrations.processor_adapter import extract_paragraphs_for_document
+from app.models import (
+    Document,
+    DocumentDomainTag,
+    DocumentParagraph,
+    EvaluationResult,
+    Organization,
+    User,
+)
+from app.schemas import (
+    ClassificationConfirmRequest,
+    DocumentStatusOut,
+    DocumentTagsUpdateRequest,
+    EvaluateDocumentRequest,
+)
+from app.security.auth import get_current_user
+from app.security.tenant import enforce_org_access, write_audit_log
+from app.security.upload_guard import validate_and_store_upload
+
+router = APIRouter(prefix="/api/v1/documents", tags=["Documents & Evaluation"])
+
+
+def _serialize_doc(doc: Document) -> dict:
+    tags = [
+        {
+            "domain_code": t.domain_code,
+            "is_ai_suggested": t.is_ai_suggested,
+            "is_confirmed": t.is_confirmed,
+        }
+        for t in doc.domain_tags
+    ]
+    return {
+        "document_id": doc.document_id,
+        "organization_id": doc.organization_id,
+        "upload_mode": doc.upload_mode,
+        "title": doc.title,
+        "custom_description": doc.custom_description,
+        "original_filename": doc.original_filename,
+        "file_size_bytes": doc.file_size_bytes,
+        "sha256_hash": doc.sha256_hash,
+        "industry_category": doc.industry_category,
+        "primary_domain_code": doc.primary_domain_code,
+        "document_group_code": doc.document_group_code,
+        "document_type_id": doc.document_type_id,
+        "domain_tags": tags,
+        "ai_classification": {
+            "suggested_category": doc.ai_suggested_category,
+            "suggested_domains": json.loads(doc.ai_suggested_domains_json or "[]"),
+            "suggested_doc_type": doc.ai_suggested_doc_type,
+            "confidence": doc.ai_confidence,
+            "uncertainty_flag": doc.ai_uncertainty_flag,
+        },
+        "classification_status": doc.classification_status,
+        "confirmed_by": doc.confirmed_by,
+        "applicability_status": doc.applicability_status,
+        "owner": doc.owner,
+        "effective_date": doc.effective_date,
+        "version": doc.version,
+        "processing_status": doc.processing_status,
+        "processing_error": doc.processing_error,
+        "section_count": doc.section_count,
+        "evaluation_status": doc.evaluation_status,
+        "evaluation_error": doc.evaluation_error,
+        "created_at": doc.created_at.isoformat(),
+    }
+
+
+@router.post("/upload", status_code=201)
+async def upload_document(
+    organization_id: str = Form(...),
+    upload_mode: str = Form("STRUCTURED"),  # STRUCTURED | GENERIC
+    title: Optional[str] = Form(None),
+    custom_description: Optional[str] = Form(None),
+    industry_category: Optional[str] = Form(None),
+    domain_codes: Optional[str] = Form(None, description="Comma-separated domain codes, e.g. DPP,ITC"),
+    document_group_code: Optional[str] = Form(None),
+    document_type_id: Optional[str] = Form(None),
+    owner: Optional[str] = Form(None),
+    effective_date: Optional[str] = Form(None),
+    version: str = Form("1.0"),
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Accept BOTH structured taxonomy uploads and generic/unlisted uploads securely."""
+    enforce_org_access(db, user=user, target_org_id=organization_id, resource_type="DocumentUpload", resource_id=organization_id)
+    org = db.query(Organization).filter_by(org_id=organization_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    mode = upload_mode.strip().upper()
+    if mode not in {"STRUCTURED", "GENERIC"}:
+        raise HTTPException(status_code=400, detail="upload_mode must be STRUCTURED or GENERIC")
+
+    raw_bytes = await file.read()
+    stored = validate_and_store_upload(
+        organization_id=organization_id,
+        filename=file.filename or "document.txt",
+        raw_bytes=raw_bytes,
+    )
+
+    doc_id = f"DOC-{uuid.uuid4().hex[:10].upper()}"
+    parsed_domains = [d.strip().upper() for d in (domain_codes or "").split(",") if d.strip()]
+    primary_dom = parsed_domains[0] if parsed_domains else None
+    resolved_cat = industry_category or org.industry_category
+
+    doc = Document(
+        document_id=doc_id,
+        organization_id=organization_id,
+        upload_mode=mode,
+        title=(title or stored.safe_original_name).strip(),
+        custom_description=custom_description,
+        original_filename=stored.safe_original_name,
+        stored_path=str(stored.stored_path),
+        mime_type=file.content_type,
+        file_size_bytes=stored.file_size_bytes,
+        sha256_hash=stored.sha256_hash,
+        industry_category=resolved_cat,
+        primary_domain_code=primary_dom,
+        document_group_code=document_group_code,
+        document_type_id=document_type_id or ("GENERIC_UPLOAD" if mode == "GENERIC" else None),
+        classification_status="PENDING_AI" if mode == "GENERIC" else "USER_SELECTED",
+        owner=owner,
+        effective_date=effective_date,
+        version=version,
+        processing_status="PROCESSING",
+        created_by=user.user_id,
+    )
+    db.add(doc)
+    db.flush()
+
+    for dom in parsed_domains:
+        db.add(DocumentDomainTag(document_id=doc_id, domain_code=dom, is_ai_suggested=False, is_confirmed=True))
+
+    # Step 1: Document Processing (Ved's module/adapter)
+    para_objs: List[DocumentParagraph] = []
+    try:
+        extracted = extract_paragraphs_for_document(
+            document_id=doc_id,
+            file_path=stored.stored_path,
+            extension=stored.extension,
+        )
+        for item in extracted:
+            p_obj = DocumentParagraph(
+                paragraph_id=item["paragraph_id"],
+                document_id=doc_id,
+                organization_id=organization_id,
+                page_number=item["page_number"],
+                section_index=item["section_index"],
+                text=item["text"],
+                redacted_text=item.get("redacted_text", item["text"]),
+                char_count=item.get("char_count", len(item["text"])),
+            )
+            db.add(p_obj)
+            para_objs.append(p_obj)
+        doc.processing_status = "COMPLETED"
+        doc.section_count = len(para_objs)
+    except Exception as exc:
+        doc.processing_status = "FAILED"
+        doc.processing_error = str(exc)
+
+    # Step 2: AI Classification Suggestion (Ayush Part 1) for GENERIC or untagged uploads
+    if doc.processing_status == "COMPLETED" and (mode == "GENERIC" or not parsed_domains):
+        try:
+            suggestion = suggest_document_classification(document=doc, paragraphs=para_objs)
+            doc.ai_suggested_category = suggestion.get("suggested_category")
+            sugg_doms = suggestion.get("suggested_domains", [])
+            doc.ai_suggested_domains_json = json.dumps(sugg_doms)
+            doc.ai_suggested_doc_type = suggestion.get("suggested_doc_type")
+            doc.ai_confidence = suggestion.get("confidence")
+            doc.ai_uncertainty_flag = bool(suggestion.get("uncertainty_flag", False))
+            doc.classification_status = "AI_SUGGESTED_NEEDS_CONFIRMATION"
+            for dom in sugg_doms:
+                if dom not in parsed_domains:
+                    db.add(DocumentDomainTag(document_id=doc_id, domain_code=dom, is_ai_suggested=True, is_confirmed=False))
+            if not doc.primary_domain_code and sugg_doms:
+                doc.primary_domain_code = sugg_doms[0]
+        except Exception:
+            doc.classification_status = "AI_SUGGESTED_NEEDS_CONFIRMATION"
+            doc.ai_uncertainty_flag = True
+
+    write_audit_log(
+        db,
+        action="DOCUMENT_UPLOADED",
+        resource_type="Document",
+        resource_id=doc_id,
+        user=user,
+        organization_id=organization_id,
+        details={
+            "upload_mode": mode,
+            "filename": stored.safe_original_name,
+            "sha256": stored.sha256_hash,
+            "processing_status": doc.processing_status,
+            "section_count": doc.section_count,
+        },
+    )
+    db.commit()
+    db.refresh(doc)
+    return _serialize_doc(doc)
+
+
+@router.get("")
+def list_documents(
+    organization_id: Optional[str] = Query(default=None),
+    domain_code: Optional[str] = Query(default=None),
+    processing_status: Optional[str] = Query(default=None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    target_org = organization_id or user.organization_id
+    if user.role == "org_user":
+        if not target_org:
+            return []
+        enforce_org_access(db, user=user, target_org_id=target_org, resource_type="DocumentList", resource_id=target_org)
+
+    q = db.query(Document).filter_by(is_deleted=False)
+    if target_org:
+        q = q.filter_by(organization_id=target_org)
+    if processing_status:
+        q = q.filter_by(processing_status=processing_status)
+
+    docs = q.order_by(Document.created_at.desc()).all()
+    if domain_code:
+        dc = domain_code.upper()
+        docs = [d for d in docs if d.primary_domain_code == dc or any(t.domain_code == dc for t in d.domain_tags)]
+    return [_serialize_doc(d) for d in docs]
+
+
+@router.get("/{document_id}")
+def get_document_detail(
+    document_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    doc = db.query(Document).filter_by(document_id=document_id, is_deleted=False).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    enforce_org_access(db, user=user, target_org_id=doc.organization_id, resource_type="Document", resource_id=document_id)
+
+    payload = _serialize_doc(doc)
+    payload["paragraphs"] = [
+        {
+            "paragraph_id": p.paragraph_id,
+            "page_number": p.page_number,
+            "section_index": p.section_index,
+            "char_count": p.char_count,
+            "text": p.text,
+        }
+        for p in sorted(doc.paragraphs, key=lambda x: x.section_index)
+    ]
+    return payload
+
+
+@router.patch("/{document_id}/tags")
+def update_document_tags(
+    document_id: str,
+    payload: DocumentTagsUpdateRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    doc = db.query(Document).filter_by(document_id=document_id, is_deleted=False).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    enforce_org_access(db, user=user, target_org_id=doc.organization_id, resource_type="DocumentTags", resource_id=document_id)
+
+    db.query(DocumentDomainTag).filter_by(document_id=document_id).delete()
+    clean_domains = [d.strip().upper() for d in payload.domain_codes if d.strip()]
+    for dom in clean_domains:
+        db.add(DocumentDomainTag(document_id=document_id, domain_code=dom, is_ai_suggested=False, is_confirmed=True))
+
+    doc.primary_domain_code = (payload.primary_domain_code or clean_domains[0]).upper()
+    if payload.document_group_code:
+        doc.document_group_code = payload.document_group_code
+    if payload.document_type_id:
+        doc.document_type_id = payload.document_type_id
+
+    write_audit_log(
+        db,
+        action="DOCUMENT_TAGS_UPDATED",
+        resource_type="Document",
+        resource_id=document_id,
+        user=user,
+        organization_id=doc.organization_id,
+        details={"domain_codes": clean_domains},
+    )
+    db.commit()
+    db.refresh(doc)
+    return _serialize_doc(doc)
+
+
+@router.post("/{document_id}/classify")
+def classify_document_endpoint(
+    document_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Run or re-run AI-assisted document classification (Ayush Part 1) and return suggested tags."""
+    doc = db.query(Document).filter_by(document_id=document_id, is_deleted=False).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    enforce_org_access(db, user=user, target_org_id=doc.organization_id, resource_type="Classification", resource_id=document_id)
+
+    if doc.processing_status != "COMPLETED" or not doc.paragraphs:
+        raise HTTPException(status_code=400, detail="Document text extraction must complete before AI classification.")
+
+    suggestion = suggest_document_classification(
+        document=doc,
+        paragraphs=sorted(doc.paragraphs, key=lambda x: x.section_index),
+    )
+    doc.ai_suggested_category = suggestion.get("suggested_category")
+    sugg_doms = suggestion.get("suggested_domains", [])
+    doc.ai_suggested_domains_json = json.dumps(sugg_doms)
+    doc.ai_suggested_doc_type = suggestion.get("suggested_doc_type")
+    doc.ai_confidence = suggestion.get("confidence")
+    doc.ai_uncertainty_flag = bool(suggestion.get("uncertainty_flag", False))
+    doc.classification_status = "AI_SUGGESTED_NEEDS_CONFIRMATION"
+
+    existing_doms = {t.domain_code for t in doc.domain_tags}
+    for dom in sugg_doms:
+        if dom not in existing_doms:
+            db.add(DocumentDomainTag(document_id=document_id, domain_code=dom, is_ai_suggested=True, is_confirmed=False))
+
+    write_audit_log(
+        db,
+        action="DOCUMENT_AI_CLASSIFIED",
+        resource_type="Document",
+        resource_id=document_id,
+        user=user,
+        organization_id=doc.organization_id,
+        details=suggestion,
+    )
+    db.commit()
+    db.refresh(doc)
+    return _serialize_doc(doc)
+
+
+@router.post("/{document_id}/classification/confirm")
+def confirm_document_classification(
+    document_id: str,
+    payload: ClassificationConfirmRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """User confirms or overrides AI-suggested classification tags (separate from legal applicability)."""
+    doc = db.query(Document).filter_by(document_id=document_id, is_deleted=False).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    enforce_org_access(db, user=user, target_org_id=doc.organization_id, resource_type="Classification", resource_id=document_id)
+
+    doc.industry_category = payload.confirmed_category
+    doc.document_type_id = payload.confirmed_doc_type
+    if payload.confirmed_group_code:
+        doc.document_group_code = payload.confirmed_group_code
+    clean_doms = [d.strip().upper() for d in payload.confirmed_domains if d.strip()]
+    doc.primary_domain_code = clean_doms[0]
+    doc.classification_status = "CONFIRMED" if payload.accept_ai_suggestion else "OVERRIDDEN"
+    doc.confirmed_by = user.user_id
+    doc.confirmed_at = datetime.now(timezone.utc)
+    doc.reviewer_notes = payload.reviewer_notes
+
+    db.query(DocumentDomainTag).filter_by(document_id=document_id).delete()
+    for dom in clean_doms:
+        db.add(DocumentDomainTag(document_id=document_id, domain_code=dom, is_ai_suggested=False, is_confirmed=True))
+
+    write_audit_log(
+        db,
+        action="CLASSIFICATION_CONFIRMED",
+        resource_type="Document",
+        resource_id=document_id,
+        user=user,
+        organization_id=doc.organization_id,
+        details={"status": doc.classification_status, "domains": clean_doms, "doc_type": payload.confirmed_doc_type},
+    )
+    db.commit()
+    db.refresh(doc)
+    return _serialize_doc(doc)
+
+
+@router.post("/{document_id}/evaluate")
+def evaluate_document(
+    document_id: str,
+    payload: EvaluateDocumentRequest = EvaluateDocumentRequest(),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Trigger Ayush's Rule Retrieval + Paragraph-level AI Evaluation and persist JSON findings."""
+    doc = db.query(Document).filter_by(document_id=document_id, is_deleted=False).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    enforce_org_access(db, user=user, target_org_id=doc.organization_id, resource_type="Evaluation", resource_id=document_id)
+
+    if doc.processing_status != "COMPLETED" or not doc.paragraphs:
+        raise HTTPException(status_code=400, detail="Document text extraction must complete before evaluation.")
+
+    doc.evaluation_status = "RUNNING"
+    db.flush()
+
+    doms = payload.domain_filter or [t.domain_code for t in doc.domain_tags] or ([doc.primary_domain_code] if doc.primary_domain_code else [])
+    try:
+        findings = evaluate_document_paragraphs(
+            db,
+            document=doc,
+            paragraphs=sorted(doc.paragraphs, key=lambda x: x.section_index),
+            domain_codes=doms,
+            top_k_rules=payload.top_k_rules,
+        )
+        db.query(EvaluationResult).filter_by(document_id=document_id).delete()
+        for f in findings:
+            db.add(
+                EvaluationResult(
+                    evaluation_id=f["evaluation_id"],
+                    document_id=document_id,
+                    organization_id=doc.organization_id,
+                    paragraph_id=f["paragraph_id"],
+                    page_number=f["page_number"],
+                    rule_id=f["rule_id"],
+                    compliance_status=f["compliance_status"],
+                    explanation=f["explanation"],
+                    source_reference=f.get("source_reference"),
+                    official_source_url=f.get("official_source_url"),
+                    confidence=f.get("confidence", 0.8),
+                    human_review_required=bool(f.get("human_review_required", False)),
+                )
+            )
+        doc.evaluation_status = "COMPLETED"
+        doc.evaluation_error = None
+    except Exception as exc:
+        doc.evaluation_status = "FAILED"
+        doc.evaluation_error = str(exc)
+
+    write_audit_log(
+        db,
+        action="DOCUMENT_EVALUATED",
+        resource_type="Document",
+        resource_id=document_id,
+        user=user,
+        organization_id=doc.organization_id,
+        details={"evaluation_status": doc.evaluation_status, "domains": doms},
+    )
+    db.commit()
+    return get_document_evaluation(document_id=document_id, user=user, db=db)
+
+
+@router.get("/{document_id}/status", response_model=DocumentStatusOut)
+def get_document_status(
+    document_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Lightweight status endpoint for Jagadish's frontend polling."""
+    doc = db.query(Document).filter_by(document_id=document_id, is_deleted=False).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    enforce_org_access(db, user=user, target_org_id=doc.organization_id, resource_type="DocumentStatus", resource_id=document_id)
+
+    return DocumentStatusOut(
+        document_id=doc.document_id,
+        organization_id=doc.organization_id,
+        upload_mode=doc.upload_mode,
+        processing_status=doc.processing_status,
+        processing_error=doc.processing_error,
+        section_count=doc.section_count,
+        classification_status=doc.classification_status,
+        ai_suggested_category=doc.ai_suggested_category,
+        ai_suggested_domains=json.loads(doc.ai_suggested_domains_json or "[]"),
+        ai_suggested_doc_type=doc.ai_suggested_doc_type,
+        ai_confidence=doc.ai_confidence,
+        ai_uncertainty_flag=doc.ai_uncertainty_flag,
+        evaluation_status=doc.evaluation_status,
+        evaluation_error=doc.evaluation_error,
+    )
+
+
+@router.get("/{document_id}/evaluation")
+def get_document_evaluation(
+    document_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Return structured JSON paragraph-level compliance results for Jagadish's dashboard."""
+    doc = db.query(Document).filter_by(document_id=document_id, is_deleted=False).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    enforce_org_access(db, user=user, target_org_id=doc.organization_id, resource_type="EvaluationResult", resource_id=document_id)
+
+    results = (
+        db.query(EvaluationResult)
+        .filter_by(document_id=document_id)
+        .order_by(EvaluationResult.page_number, EvaluationResult.paragraph_id)
+        .all()
+    )
+    summary = {
+        "COMPLIANT": sum(1 for r in results if r.compliance_status == "COMPLIANT"),
+        "NON_COMPLIANT": sum(1 for r in results if r.compliance_status == "NON_COMPLIANT"),
+        "INSUFFICIENT_EVIDENCE": sum(1 for r in results if r.compliance_status == "INSUFFICIENT_EVIDENCE"),
+        "NEEDS_REVIEW": sum(1 for r in results if r.compliance_status == "NEEDS_REVIEW"),
+    }
+    return {
+        "document_id": doc.document_id,
+        "organization_id": doc.organization_id,
+        "title": doc.title,
+        "industry_category": doc.industry_category,
+        "evaluation_status": doc.evaluation_status,
+        "summary": summary,
+        "total_findings": len(results),
+        "findings": [
+            {
+                "evaluation_id": r.evaluation_id,
+                "document_id": r.document_id,
+                "paragraph_id": r.paragraph_id,
+                "page_number": r.page_number,
+                "rule_id": r.rule_id,
+                "compliance_status": r.compliance_status,
+                "explanation": r.explanation,
+                "source_reference": r.source_reference,
+                "official_source_url": r.official_source_url,
+                "confidence": r.confidence,
+                "human_review_required": r.human_review_required,
+            }
+            for r in results
+        ],
+    }
+
+
+@router.delete("/{document_id}")
+def delete_document(
+    document_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    doc = db.query(Document).filter_by(document_id=document_id, is_deleted=False).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    enforce_org_access(db, user=user, target_org_id=doc.organization_id, resource_type="DocumentDelete", resource_id=document_id)
+
+    doc.is_deleted = True
+    write_audit_log(
+        db,
+        action="DOCUMENT_DELETED",
+        resource_type="Document",
+        resource_id=document_id,
+        user=user,
+        organization_id=doc.organization_id,
+    )
+    db.commit()
+    return {"status": "deleted", "document_id": document_id}

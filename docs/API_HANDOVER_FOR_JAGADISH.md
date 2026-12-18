@@ -1,0 +1,434 @@
+# CompliCheck Backend API Documentation — Frontend Integration Handover
+
+**Prepared by:** Shri Sanjaykumar (Role 5 — Backend, API & Document Management)  
+**For:** Jagadish Pothuraju (Role 9 — Frontend Developer: React + Vite + Tailwind CSS)  
+**Architecture Note:** Frontend and Backend run as **two separate services on separate machines/environments**.  
+**Companion Files to Share Together:**
+1. This document (`API_HANDOVER_FOR_JAGADISH.md`)
+2. Postman Collection (`CompliCheck_Backend_Postman_Collection.json` — ready to import in Postman / Thunder Client)
+3. OpenAPI 3.1 Spec (`openapi.json`)
+
+---
+
+## 0. Connecting Separate Systems (Frontend Laptop ↔ Backend System)
+
+### Option A — Over Same Wi-Fi / LAN (Recommended for Team Dev)
+- **On Sanjay's Backend Machine:**
+  1. Set `COMPLICHECK_HOST=0.0.0.0` in `.env` (or run `uvicorn app.api.main:app --host 0.0.0.0 --port 8000`).
+  2. Add Jagadish's frontend URL to `COMPLICHECK_CORS_ORIGINS` in `.env` (e.g., `http://192.168.1.25:5173,http://localhost:5173`).
+  3. Find Sanjay's IP (`ipconfig` -> IPv4 Address, e.g. `192.168.1.10`) and allow port `8000` in Windows Firewall.
+- **On Jagadish's Frontend Machine:**
+  - Set `VITE_API_BASE_URL=http://<SANJAY_IP>:8000` in React `.env`.
+
+### Option B — Over Internet / Tunnel (Different Networks)
+- **On Sanjay's Backend Machine:** Run `ngrok http 8000` or Cloudflare Tunnel (`cloudflared tunnel --url http://127.0.0.1:8000`), and add Jagadish's origin to `COMPLICHECK_CORS_ORIGINS`.
+- **On Jagadish's Frontend Machine:** Set `VITE_API_BASE_URL=https://<tunnel-url>` in React `.env`.
+
+### Option C — Local Standalone Mode on Jagadish's Machine
+- Jagadish can also run this backend folder locally with `python run.py` and point `VITE_API_BASE_URL=http://127.0.0.1:8000`.
+
+### React Axios / Fetch Helper Pattern
+```ts
+const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
+
+export function authHeaders(token: string) {
+  return { Authorization: `Bearer ${token}` };
+}
+```
+
+---
+
+## 1. API Base URL & Authentication Details
+
+- **Base URL:** `http://127.0.0.1:8000` (or `VITE_API_BASE_URL` when remote)
+- **Interactive Swagger UI:** `<BASE_URL>/docs`
+- **ReDoc UI:** `<BASE_URL>/redoc`
+- **Healthcheck:** `GET /health` *(no auth required)*
+- **Authentication:** `Bearer` JWT (`HS256`, default expiry `480` minutes)
+- **Security Controls Active on All Protected Routes:**
+  - Tenant isolation: `org_user` can only access their own `organization_id` (`403 Forbidden` otherwise)
+  - Brute-force protection on login (`429 Too Many Requests` after 10 failed attempts / 60s)
+  - Response headers: `X-Request-ID`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`
+
+### 1A. Register User
+- **Endpoint:** `POST /api/v1/auth/register`
+- **Request JSON:**
+  ```json
+  {
+    "email": "jagadish@northstar.in",
+    "full_name": "Jagadish Pothuraju",
+    "password": "StrongPassword#2026",
+    "role": "org_user"
+  }
+  ```
+  *(Note: `password` min length is 8 chars. `role` can be `"org_user"`, `"reviewer"`, or `"admin"`.)*
+- **Response (`201 Created`):**
+  ```json
+  {
+    "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+    "token_type": "bearer",
+    "expires_in_minutes": 480,
+    "user": {
+      "user_id": "USR-A1B2C3D4E5",
+      "email": "jagadish@northstar.in",
+      "full_name": "Jagadish Pothuraju",
+      "role": "org_user",
+      "organization_id": null
+    }
+  }
+  ```
+
+### 1B. Login User
+- **Endpoint:** `POST /api/v1/auth/login`
+- **Request JSON:**
+  ```json
+  {
+    "email": "jagadish@northstar.in",
+    "password": "StrongPassword#2026"
+  }
+  ```
+- **Response (`200 OK`):** Same shape as Register (`access_token` + `user`).
+
+### 1C. Current Authenticated User
+- **Endpoint:** `GET /api/v1/auth/me` *(Header: `Authorization: Bearer <token>`)*
+
+---
+
+## 2. Organization Registration API
+
+- **Register Organization:** `POST /api/v1/organizations` *(Header: `Authorization: Bearer <token>`)*
+- **Allowed `industry_category` values:** `"NBFC"`, `"Lending Companies"`, `"BPO / BPM"`, `"Fintech"`
+- **Request JSON:**
+  ```json
+  {
+    "name": "Northstar Financial",
+    "industry_category": "NBFC",
+    "subcategory": "NBFC-ICC",
+    "legal_entity_name": "Northstar Financial Services Ltd",
+    "registration_number": "N-13.02456",
+    "selected_domains": ["GOV", "CRD", "DPP", "GRV"]
+  }
+  ```
+  *(If `selected_domains` is omitted or `[]`, the backend auto-populates default domains for that category. If `slug` is omitted, it is auto-generated.)*
+- **Sample Response (`201 Created`):**
+  ```json
+  {
+    "org_id": "ORG-8C45C55F",
+    "name": "Northstar Financial",
+    "slug": "northstar-financial",
+    "industry_category": "NBFC",
+    "subcategory": "NBFC-ICC",
+    "legal_entity_name": "Northstar Financial Services Ltd",
+    "registration_number": "N-13.02456",
+    "selected_domains": ["GOV", "CRD", "DPP", "GRV"],
+    "status": "Active",
+    "created_at": "2026-12-18T10:22:22.526079"
+  }
+  ```
+- **Additional Organization Endpoints:**
+  - `GET /api/v1/organizations` — List organizations accessible to the user
+  - `GET /api/v1/organizations/{org_id}` — Single organization details
+  - `PATCH /api/v1/organizations/{org_id}` — Update category, subcategory, selected domains, or status
+  - `GET /api/v1/organizations/{org_id}/dashboard` — Returns KPIs (`documents_total`, `documents_processed`, `documents_failed`, `documents_pending_classification_review`, `evaluation_findings_summary`, `recent_uploads`)
+
+---
+
+## 3. Industry Category & Domain APIs
+
+*(These endpoints can be called without auth to populate public dropdowns, or with auth.)*
+
+### 3A. Get Industry Categories & Subcategories
+- **Endpoint:** `GET /api/v1/taxonomy/categories`
+- **Sample Response (`200 OK`):**
+  ```json
+  [
+    {
+      "code": "NBFC",
+      "name": "NBFC",
+      "subcategories": ["NBFC-ICC", "NBFC-MFI", "NBFC-Factor", "NBFC-IFC / IDF", "Deposit-taking NBFC", "HFC", "NBFC-P2P", "NBFC-Account Aggregator", "CIC", "NOFHC", "Type I NBFC"],
+      "default_domains": ["GOV", "CMP", "AUD", "CRD", "DLG", "CON", "GRV", "KYC", "OUT", "ITC", "FRD", "DPP", "HR", "FIN"],
+      "applicability_note": "Confirm RBI Certificate of Registration, NBFC type, deposit-taking status, and SBR layer (Base/Middle/Upper)."
+    }
+  ]
+  ```
+
+### 3B. Get Compliance Domains by Selected Category
+- **Endpoint:** `GET /api/v1/taxonomy/domains?category=NBFC`
+- **Sample Response (`200 OK`):**
+  ```json
+  [
+    {
+      "code": "GOV",
+      "name": "Governance & Organisation",
+      "description": "Board/committee charters, org chart, delegation of authority, governance policy, code of conduct.",
+      "applicable_categories": ["NBFC", "Lending Companies", "BPO / BPM", "Fintech"],
+      "is_common": true
+    },
+    {
+      "code": "DPP",
+      "name": "Data Protection & Privacy",
+      "description": "Privacy policy, data protection policy, data inventory, consent/notice templates, retention & breach response.",
+      "applicable_categories": ["NBFC", "Lending Companies", "BPO / BPM", "Fintech"],
+      "is_common": true
+    }
+  ]
+  ```
+
+---
+
+## 4. Document Hierarchy Retrieval API
+
+- **Endpoint:** `GET /api/v1/taxonomy/document-hierarchy?category=NBFC&domain=DPP`
+  - Optional query params: `category`, `domain`, `search`
+  - **Important UI Rule:** The backend **always** includes `OTHER_ORG_SPECIFIC` and `GENERIC_UPLOAD` regardless of filters so users can always upload unlisted/custom documents.
+- **Sample Response (`200 OK`):**
+  ```json
+  {
+    "filters": { "category": "NBFC", "domain": "DPP", "search": null },
+    "groups": [
+      {
+        "group_code": "GRP-DATA_PROTECTION_PRIVACY",
+        "group_name": "Data protection & privacy",
+        "domain_code": "DPP",
+        "document_types": [
+          {
+            "doc_type_id": "DOC-DPP-01",
+            "name": "Data Protection & Privacy Policy",
+            "primary_domain_code": "DPP",
+            "cross_domain_codes": ["ITC", "HR", "GRV", "OUT"],
+            "catalogue_status": "Proposed – generic",
+            "is_generic_option": false,
+            "description": "Controls personal data collection, consent, sharing, retention, and deletion."
+          }
+        ]
+      },
+      {
+        "group_code": "GRP-USER_SYSTEM_DOCUMENTATION",
+        "group_name": "User & system documentation",
+        "domain_code": "DOC",
+        "document_types": [
+          {
+            "doc_type_id": "OTHER_ORG_SPECIFIC",
+            "name": "Other / Organization-Specific Document",
+            "is_generic_option": true
+          },
+          {
+            "doc_type_id": "GENERIC_UPLOAD",
+            "name": "Generic / Unlisted Document (AI Classification)",
+            "is_generic_option": true
+          }
+        ]
+      }
+    ]
+  }
+  ```
+- **Single Doc Type Info:** `GET /api/v1/taxonomy/document-types/{doc_type_id}`
+- **Master Rules Lookup:** `GET /api/v1/taxonomy/rules?category=NBFC&domain=Cyber&limit=50`
+
+---
+
+## 5. Document Upload API (Structured & Generic)
+
+- **Endpoint:** `POST /api/v1/documents/upload`
+- **Headers:** `Authorization: Bearer <token>` *(Do NOT manually set `Content-Type` with `fetch(FormData)`; the browser sets multipart boundary automatically.)*
+- **Allowed Formats:** `.pdf`, `.docx`, `.txt`, `.md` (Max 20 MB; magic-byte validated)
+
+### Mode A: Structured Upload (`upload_mode = "STRUCTURED"`)
+- **FormData Fields:**
+  - `organization_id` *(required)*
+  - `upload_mode`: `"STRUCTURED"`
+  - `title`
+  - `industry_category`
+  - `domain_codes`: comma-separated codes, e.g. `"GOV,CRD"` *(supports multi-domain tagging!)*
+  - `document_group_code`
+  - `document_type_id`: e.g. `"DOC-GOV-02"`
+  - `owner`, `effective_date`, `version` *(optional)*
+  - `file` *(binary)*
+
+### Mode B: Generic Upload (`upload_mode = "GENERIC"`)
+- **FormData Fields:**
+  - `organization_id` *(required)*
+  - `upload_mode`: `"GENERIC"`
+  - `title`: user-entered document name (e.g., `"Cyber & Privacy Policy"`)
+  - `custom_description`: optional description entered by user
+  - `file` *(binary)*
+
+**React `fetch` Example:**
+```ts
+const form = new FormData();
+form.append("organization_id", orgId);
+form.append("upload_mode", isGeneric ? "GENERIC" : "STRUCTURED");
+form.append("title", docTitle);
+if (isGeneric) {
+  form.append("custom_description", customDesc);
+} else {
+  form.append("industry_category", category);
+  form.append("domain_codes", selectedDomains.join(","));
+  form.append("document_type_id", selectedDocTypeId);
+}
+form.append("file", selectedFile);
+
+const res = await fetch(`${API_BASE}/api/v1/documents/upload`, {
+  method: "POST",
+  headers: { Authorization: `Bearer ${token}` },
+  body: form,
+});
+```
+
+**Sample Response (`201 Created`):**
+```json
+{
+  "document_id": "DOC-EFC43F7D18",
+  "organization_id": "ORG-8C45C55F",
+  "upload_mode": "GENERIC",
+  "title": "Cyber & Privacy Policy",
+  "custom_description": "Internal security & DPDP policy",
+  "original_filename": "policy.txt",
+  "file_size_bytes": 117,
+  "sha256_hash": "1ad0fca256307c808a43877e5e828876f42e1be55de8f7503fb5dabf243995b3",
+  "industry_category": "NBFC",
+  "primary_domain_code": "DPP",
+  "document_type_id": "GENERIC_UPLOAD",
+  "domain_tags": [
+    { "domain_code": "DPP", "is_ai_suggested": true, "is_confirmed": false },
+    { "domain_code": "ITC", "is_ai_suggested": true, "is_confirmed": false }
+  ],
+  "ai_classification": {
+    "suggested_category": "NBFC",
+    "suggested_domains": ["DPP", "ITC"],
+    "suggested_doc_type": "Data Protection & Privacy Policy",
+    "confidence": 0.92,
+    "uncertainty_flag": false
+  },
+  "classification_status": "AI_SUGGESTED_NEEDS_CONFIRMATION",
+  "processing_status": "COMPLETED",
+  "section_count": 2,
+  "evaluation_status": "NOT_STARTED"
+}
+```
+- **Supporting Document Endpoints:**
+  - `GET /api/v1/documents?organization_id={org_id}&domain_code={code}` — List documents
+  - `GET /api/v1/documents/{document_id}` — Metadata + page-wise `paragraphs[]` (`paragraph_id`, `page_number`, `section_index`, `text`)
+  - `PATCH /api/v1/documents/{document_id}/tags` — Update multi-domain tags
+  - `DELETE /api/v1/documents/{document_id}` — Soft-delete document
+
+---
+
+## 6. AI Document Classification API
+
+- **Automatic Behavior:** Runs automatically inside `POST /api/v1/documents/upload` when `upload_mode="GENERIC"` (or when no domains were selected).
+- **Explicit / On-Demand Endpoint:** `POST /api/v1/documents/{document_id}/classify` *(Header: `Authorization: Bearer <token>`)*
+- **Response (`200 OK`):** Returns the document object with updated `ai_classification` (`suggested_category`, `suggested_domains[]`, `suggested_doc_type`, `confidence`, `uncertainty_flag`) and `classification_status: "AI_SUGGESTED_NEEDS_CONFIRMATION"`.
+- **UI Note:** If `ai_uncertainty_flag` is `true`, highlight a yellow "Review Suggested Classification" badge for the user.
+
+---
+
+## 7. Classification Confirmation / Correction API
+
+- **Endpoint:** `POST /api/v1/documents/{document_id}/classification/confirm` *(Header: `Authorization: Bearer <token>`)*
+- **Request JSON:**
+  ```json
+  {
+    "confirmed_category": "NBFC",
+    "confirmed_domains": ["ITC", "DPP"],
+    "confirmed_doc_type": "DOC-ITC-01",
+    "confirmed_group_code": "GRP-IT_CYBER_INFORMATION_SECURITY",
+    "accept_ai_suggestion": false,
+    "reviewer_notes": "Corrected primary domain from DPP to ITC"
+  }
+  ```
+- **Behavior:** Sets `classification_status` to `"CONFIRMED"` (if `accept_ai_suggestion: true`) or `"OVERRIDDEN"` (if `false`), locks `domain_tags` with `is_confirmed: true`, and records `confirmed_by`.
+
+---
+
+## 8. Document Processing & Evaluation Status API
+
+- **Endpoint:** `GET /api/v1/documents/{document_id}/status` *(Header: `Authorization: Bearer <token>` — poll every 1.5–2s while `PROCESSING` or `RUNNING`)*
+- **Sample Response (`200 OK`):**
+  ```json
+  {
+    "document_id": "DOC-EFC43F7D18",
+    "organization_id": "ORG-8C45C55F",
+    "upload_mode": "GENERIC",
+    "processing_status": "COMPLETED",
+    "processing_error": null,
+    "section_count": 2,
+    "classification_status": "AI_SUGGESTED_NEEDS_CONFIRMATION",
+    "ai_suggested_category": "NBFC",
+    "ai_suggested_domains": ["DPP", "ITC"],
+    "ai_suggested_doc_type": "Data Protection & Privacy Policy",
+    "ai_confidence": 0.92,
+    "ai_uncertainty_flag": false,
+    "evaluation_status": "NOT_STARTED",
+    "evaluation_error": null
+  }
+  ```
+- **Allowed Status Values:**
+  - `processing_status`: `"UPLOADED"` | `"PROCESSING"` | `"COMPLETED"` | `"FAILED"`
+  - `evaluation_status`: `"NOT_STARTED"` | `"RUNNING"` | `"COMPLETED"` | `"FAILED"`
+
+---
+
+## 9. Compliance Results API
+
+### 9A. Trigger Compliance Evaluation
+- **Endpoint:** `POST /api/v1/documents/{document_id}/evaluate` *(Header: `Authorization: Bearer <token>`)*
+- **Request JSON:**
+  ```json
+  {
+    "top_k_rules": 5
+  }
+  ```
+
+### 9B. Fetch Paragraph-Level Results Dashboard
+- **Endpoint:** `GET /api/v1/documents/{document_id}/evaluation` *(Header: `Authorization: Bearer <token>`)*
+- **Sample Response (`200 OK`):**
+  ```json
+  {
+    "document_id": "DOC-EFC43F7D18",
+    "organization_id": "ORG-8C45C55F",
+    "title": "Cyber & Privacy Policy",
+    "industry_category": "NBFC",
+    "evaluation_status": "COMPLETED",
+    "summary": {
+      "COMPLIANT": 0,
+      "NON_COMPLIANT": 0,
+      "INSUFFICIENT_EVIDENCE": 6,
+      "NEEDS_REVIEW": 0
+    },
+    "total_findings": 6,
+    "findings": [
+      {
+        "evaluation_id": "EVL-367CC948F7",
+        "document_id": "DOC-EFC43F7D18",
+        "paragraph_id": "DOC-EFC43F7D18-P001-S0001",
+        "page_number": 1,
+        "rule_id": "CR-NBFC-ITC-005",
+        "compliance_status": "INSUFFICIENT_EVIDENCE",
+        "explanation": "Policy text alone cannot fully verify CR-NBFC-ITC-005. Cannot be fully assessed through documents alone – Additional verification required. Compare SIEM detection timestamps with reporting timestamps.",
+        "source_reference": "Reserve Bank of India (Non-Banking Financial Companies – Cybersecurity, Technology: Risk, Resilience and Assurance Framework) Directions, 2026 — Para 141",
+        "official_source_url": "https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=13592",
+        "confidence": 0.78,
+        "human_review_required": true
+      }
+    ]
+  }
+  ```
+- **UI Color Mapping for `compliance_status`:**
+  - `COMPLIANT` → Green
+  - `NON_COMPLIANT` → Red
+  - `INSUFFICIENT_EVIDENCE` → Amber (missing operational logs/evidence; **not** a confirmed failure)
+  - `NEEDS_REVIEW` → Purple/Blue (flag for human compliance reviewer)
+
+---
+
+## Standard HTTP Error Codes (For Frontend Error Handling)
+| Status | Meaning |
+|---|---|
+| `400` | Invalid input, unsupported extension, or invalid PDF/DOCX magic bytes |
+| `401` | Missing, invalid, or expired JWT Bearer token |
+| `403` | Cross-organization access denied or insufficient role permission |
+| `404` | Organization, Document, or Document Type not found |
+| `409` | Duplicate email or duplicate organization slug |
+| `413` | File exceeds 20 MB upload limit |
+| `429` | Too many failed login attempts (rate limited) |
