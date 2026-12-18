@@ -1,0 +1,81 @@
+# Backend Module Integration Contracts
+
+The CompliCheck backend uses **pluggable service adapters** inside `app/integrations/` coordinated by the central `ComplianceOrchestrator` (`app/orchestrator/pipeline.py`). This lets the entire platform execute standalone end-to-end or route specific stages to external microservices via environment variables.
+
+---
+
+## 1. Document Processing Module Contract (`app/processing/` & `app/integrations/processor_adapter.py`)
+**Built-in Engine:** `app.processing.pipeline.process_document_file()`  
+**External Service Mode:** Set `COMPLICHECK_PROCESSOR_SERVICE_URL=http://127.0.0.1:8001` in `.env`.
+
+**Expected HTTP Contract (`POST /process` multipart):**
+- Request: `document_id` (form), `file` (PDF/DOCX/TXT/MD)
+- Response JSON:
+  ```json
+  {
+    "document_id": "DOC-1234567890",
+    "paragraphs": [
+      {
+        "paragraph_id": "DOC-1234567890-P001-S0001",
+        "page_number": 1,
+        "section_index": 1,
+        "heading_context": "Section 1",
+        "text": "Extracted paragraph text...",
+        "char_count": 28
+      }
+    ]
+  }
+  ```
+
+---
+
+## 2. Database & Vector Store Contract (`app/models.py`, `app/vectordb/`, `alembic/`)
+**Config Variable:** `COMPLICHECK_DATABASE_URL`  
+**Schema Governance:** Managed via SQLAlchemy 2.0 ORM (`app/models.py`), versioned Alembic migrations (`alembic/versions/0001_initial_initial_schema.py`), and PostgreSQL + `pgvector` DDL (`db/postgres_schema.sql`).
+
+**Production Switch to PostgreSQL + `pgvector`:**
+1. Set `COMPLICHECK_DATABASE_URL=postgresql+psycopg2://<user>:<pass>@<host>:5432/complicheck`.
+2. Run `alembic upgrade head` and execute `db/postgres_schema.sql` to attach `VECTOR(256)` columns and `ivfflat` cosine indexes.
+3. Point `COMPLICHECK_RULES_XLSX_PATH` (default: `data/Master_Compliance_Rules_Dataset_v1.0.xlsx`) to updated rules workbooks and call `POST /api/v1/kb/reindex`.
+
+---
+
+## 3. AI Classification & Evaluation Contract (`app/integrations/ai_adapter.py`)
+**Built-in Engine:** Hybrid vector-grounded classifier and negated-clause evaluator.  
+**External Service Mode:** Set `COMPLICHECK_AI_SERVICE_URL=http://127.0.0.1:8002` in `.env`.
+
+### Contract A: `POST /classify` (Generic Document Classification)
+- **Request:** `{ document_id, filename, title, custom_description, industry_category, text }` *(Note: `text` is PII-redacted by `app/security/pii_redactor.py` before leaving the backend.)*
+- **Expected Response:**
+  ```json
+  {
+    "suggested_category": "NBFC",
+    "suggested_domains": ["ITC", "DPP"],
+    "suggested_doc_type": "Information Security & Cyber Policy",
+    "confidence": 0.85,
+    "uncertainty_flag": false
+  }
+  ```
+
+### Contract B: `POST /evaluate` (Rule Retrieval & Paragraph Evaluation)
+- **Request:** `{ document_id, organization_id, industry_category, domains, top_k_rules, paragraphs: [{ paragraph_id, page_number, text }] }`
+- **Expected Response:**
+  ```json
+  {
+    "findings": [
+      {
+        "evaluation_id": "EVL-ABCDEF1234",
+        "paragraph_id": "DOC-123-P001-S0001",
+        "page_number": 1,
+        "rule_id": "CR-NBFC-GOV-002",
+        "compliance_status": "COMPLIANT",
+        "explanation": "...",
+        "source_reference": "RBI NBFC Governance Directions, 2025 — Para 9",
+        "official_source_url": "https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=12960",
+        "confidence": 0.88,
+        "human_review_required": false
+      }
+    ]
+  }
+  ```
+  **Allowed `compliance_status` values:** `COMPLIANT`, `NON_COMPLIANT`, `INSUFFICIENT_EVIDENCE`, `NEEDS_REVIEW`.

@@ -1,0 +1,430 @@
+\documentclass[11pt,a4paper]{article}
+
+% ==============================================================================
+% Packages & Typography (Overleaf / pdfLaTeX / XeLaTeX Compatible)
+% ==============================================================================
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[top=0.9in,bottom=0.9in,left=0.85in,right=0.85in]{geometry}
+\usepackage{setspace}
+\usepackage{parskip}
+\usepackage{titlesec}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{tcolorbox}
+\usepackage{listings}
+\usepackage{fancyhdr}
+\usepackage{tikz}
+\usepackage{hyperref}
+
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,backgrounds}
+\tcbuselibrary{skins,breakable}
+
+% ==============================================================================
+% Spacing & Visual Identity
+% ==============================================================================
+\setstretch{1.18}
+\setlength{\parskip}{6pt plus 2pt minus 1pt}
+\setlength{\parindent}{0pt}
+\setlength{\headheight}{15pt}
+\setlist[itemize]{leftmargin=1.4em,itemsep=3pt,topsep=3pt,parsep=2pt}
+\setlist[enumerate]{leftmargin=1.5em,itemsep=4pt,topsep=4pt,parsep=2pt}
+
+\definecolor{PrimaryNavy}{HTML}{1B365D}
+\definecolor{AccentTeal}{HTML}{0F766E}
+\definecolor{SlateText}{HTML}{334155}
+\definecolor{MutedGray}{HTML}{64748B}
+\definecolor{SoftBg}{HTML}{F8FAFC}
+\definecolor{CalloutBg}{HTML}{EFF6FF}
+\definecolor{WarnBg}{HTML}{FFFBEB}
+\definecolor{WarnBorder}{HTML}{D97706}
+\definecolor{BorderGray}{HTML}{CBD5E1}
+
+\titlespacing*{\section}{0pt}{18pt plus 4pt minus 2pt}{8pt plus 2pt}
+\titlespacing*{\subsection}{0pt}{14pt plus 3pt minus 2pt}{5pt plus 2pt}
+\titlespacing*{\subsubsection}{0pt}{10pt plus 2pt minus 1pt}{4pt}
+
+\titleformat{\section}
+  {\Large\bfseries\color{PrimaryNavy}}
+  {\thesection.}{0.6em}{}
+  [\vspace{2pt}\color{BorderGray}\titlerule]
+
+\titleformat{\subsection}
+  {\large\bfseries\color{AccentTeal}}
+  {\thesubsection}{0.6em}{}
+
+\titleformat{\subsubsection}
+  {\normalsize\bfseries\color{SlateText}}
+  {\thesubsubsection}{0.5em}{}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=PrimaryNavy,
+  urlcolor=AccentTeal,
+  pdftitle={CompliCheck Backend Architecture Specification},
+  pdfsubject={Backend API, Orchestrator, Database, Vector Store \& Security Architecture}
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{MutedGray}\textbf{CompliCheck} --- Backend Architecture Specification}
+\fancyhead[R]{\small\color{MutedGray}Version 1.0}
+\fancyfoot[L]{\small\color{MutedGray}System Architecture, Orchestrator \& Database Documentation}
+\fancyfoot[R]{\small\color{MutedGray}Page \thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0.4pt}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize\color{SlateText},
+  backgroundcolor=\color{SoftBg},
+  frame=single,
+  rulecolor=\color{BorderGray},
+  breaklines=true,
+  columns=fullflexible,
+  xleftmargin=6pt,
+  xrightmargin=6pt,
+  aboveskip=8pt,
+  belowskip=8pt
+}
+
+\newtcolorbox{calloutbox}[2][PrimaryNavy]{
+  enhanced,
+  breakable,
+  colback=CalloutBg,
+  colframe=#1,
+  coltitle=white,
+  fonttitle=\bfseries\small,
+  title=#2,
+  boxrule=0.8pt,
+  arc=3pt,
+  left=8pt,
+  right=8pt,
+  top=6pt,
+  bottom=6pt,
+  before skip=10pt,
+  after skip=10pt
+}
+
+\begin{document}
+
+% ==============================================================================
+% Cover Page
+% ==============================================================================
+\begin{titlepage}
+  \thispagestyle{empty}
+  \vspace*{1.2cm}
+  \begin{tcolorbox}[
+    enhanced,
+    colback=PrimaryNavy,
+    colframe=PrimaryNavy,
+    arc=6pt,
+    left=18pt,
+    right=18pt,
+    top=24pt,
+    bottom=24pt
+  ]
+    {\color{white}\small\bfseries ENTERPRISE REGULATORY COMPLIANCE PLATFORM}\\[10pt]
+    {\color{white}\Huge\bfseries CompliCheck Backend Architecture}\\[8pt]
+    {\color{BorderGray}\Large REST API Gateway, Pipeline Orchestrator, Normalized Relational \& Vector Database, and AI Compliance Evaluation}
+  \end{tcolorbox}
+
+  \vspace{1.0cm}
+  \begin{tcolorbox}[
+    enhanced,
+    colback=SoftBg,
+    colframe=BorderGray,
+    arc=4pt,
+    left=14pt,
+    right=14pt,
+    top=12pt,
+    bottom=12pt
+  ]
+    \begin{tabularx}{\textwidth}{@{}l X@{}}
+      \textbf{\color{PrimaryNavy}Document Scope:} & Full Backend Architecture, Workflow Orchestration, Database \& Migrations, Security Controls \& REST API Reference \\
+      \addlinespace[5pt]
+      \textbf{\color{PrimaryNavy}Runtime Stack:} & Python 3.12+, FastAPI, SQLAlchemy 2.0, Alembic, SQLite / PostgreSQL 16 + \texttt{pgvector} \\
+      \addlinespace[5pt]
+      \textbf{\color{PrimaryNavy}Supported Sectors:} & NBFC, Lending Companies, BPO / BPM, Fintech (4 Categories, 12 Compliance Domains) \\
+      \addlinespace[5pt]
+      \textbf{\color{PrimaryNavy}Knowledge Base:} & 36 Regulatory Sources, 113 Master Compliance Rules, 257 Evidence Mappings, 452 Applicability Conditions, 32 Ambiguity Logs \\
+      \addlinespace[5pt]
+      \textbf{\color{PrimaryNavy}Version / Date:} & 1.0 --- December 2026
+    \end{tabularx}
+  \end{tcolorbox}
+
+  \vfill
+  \begin{calloutbox}{Non-Negotiable System Design Principles}
+    \begin{enumerate}
+      \item \textbf{Zero Rejection of Unlisted Documents:} Generic or organization-specific uploads missing from the cascading taxonomy dropdown are accepted via \texttt{GENERIC} upload mode, analyzed for tag suggestions, and queued for user confirmation.
+      \item \textbf{Classification Separated from Regulatory Applicability:} Identifying a document type does not assert legal applicability; entity category, licence scope, and effective dates remain separate governance checks.
+      \item \textbf{Multi-Domain Tagging Without File Duplication:} A single stored physical artifact maps to multiple compliance domains via normalized \texttt{document\_domain\_tags}.
+      \item \textbf{Four-State Evidence-Based Evaluation:} Findings strictly distinguish \texttt{COMPLIANT}, \texttt{NON\_COMPLIANT}, \texttt{INSUFFICIENT\_EVIDENCE}, and \texttt{NEEDS\_REVIEW} rather than reducing missing operational evidence to false failures.
+      \item \textbf{Complete Traceability:} Every finding links back to \texttt{document\_id}, \texttt{paragraph\_id}, \texttt{page\_number}, \texttt{rule\_id}, regulatory clause text, and \texttt{official\_source\_url}.
+    \end{enumerate}
+  \end{calloutbox}
+  \vspace*{0.5cm}
+\end{titlepage}
+
+\tableofcontents
+\clearpage
+
+% ==============================================================================
+% Section 1: High-Level Architecture
+% ==============================================================================
+\section{System Architecture Overview}
+
+CompliCheck operates as a decoupled, service-oriented backend API built with FastAPI and SQLAlchemy 2.0. The backend enforces multi-tenant security boundaries, stores uploaded policy artifacts safely, coordinates asynchronous and synchronous pipeline stages through a dedicated \texttt{ComplianceOrchestrator}, and persists structured evaluations with full regulatory traceability.
+
+\begin{center}
+\vspace{6pt}
+\begin{tikzpicture}[
+  node distance=0.85cm and 0.9cm,
+  box/.style={
+    draw=PrimaryNavy,
+    fill=SoftBg,
+    rounded corners=4pt,
+    thick,
+    minimum width=3.3cm,
+    minimum height=1.05cm,
+    align=center,
+    font=\small\sffamily
+  },
+  corebox/.style={
+    draw=AccentTeal,
+    fill=CalloutBg,
+    rounded corners=5pt,
+    very thick,
+    minimum width=4.6cm,
+    minimum height=1.2cm,
+    align=center,
+    font=\small\bfseries\sffamily
+  },
+  arrow/.style={-{Stealth[length=2.5mm]}, thick, color=PrimaryNavy}
+]
+
+  \node[box] (client) {\textbf{Frontend Client}\\React + Vite / API Clients};
+  \node[box, right=1.2cm of client] (gateway) {\textbf{FastAPI Security Gateway}\\JWT, RBAC, Rate Limit, Tenant Guard};
+  \node[corebox, below=1.0cm of gateway] (orch) {\textbf{ComplianceOrchestrator}\\\texttt{app/orchestrator/pipeline.py}};
+
+  \node[box, below left=1.1cm and 1.1cm of orch] (proc) {\textbf{Document Processor}\\\texttt{app/processing/}\\PDF, DOCX, OCR, Segments};
+  \node[box, below=1.1cm of orch] (vec) {\textbf{Vector Store \& KB}\\\texttt{app/vectordb/}\\256d Embeddings, Semantic Search};
+  \node[box, below right=1.1cm and 1.1cm of orch] (ai) {\textbf{AI Engine Adapter}\\\texttt{app/integrations/}\\Classifier \& Rule Evaluator};
+
+  \node[box, below=1.1cm of vec, minimum width=9.2cm] (db) {\textbf{Relational + Vector Database Layer}\\SQLite (Standalone) / PostgreSQL 16 + \texttt{pgvector} (18 Tables via Alembic) + Vault Storage};
+
+  \draw[arrow] (client) -- (gateway);
+  \draw[arrow] (gateway) -- (orch);
+  \draw[arrow] (orch) -- (proc);
+  \draw[arrow] (orch) -- (vec);
+  \draw[arrow] (orch) -- (ai);
+  \draw[arrow] (proc) -- (db);
+  \draw[arrow] (vec) -- (db);
+  \draw[arrow] (ai) -- (db);
+
+\end{tikzpicture}
+\vspace{6pt}
+\end{center}
+
+\subsection{Module Inventory \& Responsibilities}
+\begin{table}[h!]
+\centering
+\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{@{}p{4.0cm} p{3.6cm} X@{}}
+\toprule
+\textbf{Module Package} & \textbf{Key Files} & \textbf{Primary Responsibility} \\
+\midrule
+API Routing Layer & \texttt{app/api/main.py}, \texttt{app/api/routes/*.py} & Exposes secured REST endpoints for Auth, Organizations, Taxonomy, Documents, Knowledge Base, and Audit Logs. \\
+Pipeline Orchestrator & \texttt{app/orchestrator/pipeline.py} & Coordinates extraction, vector indexing, AI classification, rule matching, paragraph evaluation, and background tasks. \\
+Security \& Tenant Guard & \texttt{app/security/*.py} & Password hashing, HS256 JWT, RBAC, brute-force rate limiting, upload validation, Indian PII redaction, and security headers. \\
+Document Processing & \texttt{app/processing/*.py} & Extracts text cleanly with page numbers, optional OCR fallback, heading-aware paragraph splitting, and deterministic IDs. \\
+Vector Store \& KB & \texttt{app/vectordb/*.py} & Computes 256-dim L2-normalized hybrid embeddings and executes category/domain-filtered cosine similarity rule search. \\
+Service Adapters & \texttt{app/integrations/*.py} & Loads Excel master taxonomy/rules and bridges local engines or external HTTP microservices cleanly. \\
+Database \& Migrations & \texttt{app/models.py}, \texttt{alembic/versions/*} & 18 normalized relational/vector tables, Alembic schema migrations, and PostgreSQL + \texttt{pgvector} DDL. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\clearpage
+
+% ==============================================================================
+% Section 2: Pipeline Orchestrator
+% ==============================================================================
+\section{Orchestrator Workflow \& Data Lifecycle}
+
+All document lifecycle stages run through \texttt{ComplianceOrchestrator} in \texttt{app/orchestrator/pipeline.py}, callable both incrementally (\texttt{/upload}, \texttt{/classify}, \texttt{/classification/confirm}, \texttt{/evaluate}) and as a unified pipeline call via \texttt{POST /api/v1/documents/\{document\_id\}/orchestrate}.
+
+\begin{center}
+\vspace{6pt}
+\begin{tikzpicture}[
+  node distance=0.45cm,
+  stepbox/.style={
+    draw=AccentTeal,
+    fill=SoftBg,
+    rounded corners=3pt,
+    thick,
+    minimum width=13.5cm,
+    minimum height=0.82cm,
+    align=left,
+    font=\small\sffamily
+  },
+  arr/.style={-{Stealth[length=2.3mm]}, thick, color=PrimaryNavy}
+]
+  \node[stepbox] (s1) {\textbf{Stage 1 --- Upload \& Magic-Byte Guard:} Sanitize filename, verify magic bytes (\texttt{.pdf}, \texttt{.docx}, \texttt{.txt}, \texttt{.md}), compute SHA-256 checksum, enforce 20 MB cap, save in tenant directory.};
+  \node[stepbox, below=of s1] (s2) {\textbf{Stage 2 --- Text Extraction \& Segmentation:} Extract text per page, fall back to OCR on blank image pages, generate deterministic IDs \texttt{\{doc\_id\}-P\{page:03d\}-S\{sec:04d\}}, redact PII.};
+  \node[stepbox, below=of s2] (s3) {\textbf{Stage 3 --- Vector Indexing:} Compute 256-dim dense hybrid embeddings for each paragraph and persist tenant-scoped rows in \texttt{paragraph\_embeddings}.};
+  \node[stepbox, below=of s3] (s4) {\textbf{Stage 4 --- AI Classification (Generic / Untagged):} Predict category, domains, doc type, and confidence score; flag uncertain records for user confirmation.};
+  \node[stepbox, below=of s4] (s5) {\textbf{Stage 5 --- Rule Retrieval \& Evaluation:} Execute metadata + cosine similarity search against 113 rules, run negation-aware checks, emit 4-state traceable findings.};
+  \node[stepbox, below=of s5] (s6) {\textbf{Stage 6 --- Governance Review \& Export:} Enforce segregation of duties (\texttt{reviewer}/\texttt{admin} sign-off), write immutable audit entries, export CSV/JSON reports.};
+
+  \draw[arr] (s1) -- (s2);
+  \draw[arr] (s2) -- (s3);
+  \draw[arr] (s3) -- (s4);
+  \draw[arr] (s4) -- (s5);
+  \draw[arr] (s5) -- (s6);
+\end{tikzpicture}
+\vspace{6pt}
+\end{center}
+
+\subsection{Fail-Safe Error Handling Across Stages}
+\begin{itemize}
+  \item \textbf{Empty or Unreadable Documents:} Whitespace-only or zero-paragraph files never silently mark \texttt{COMPLETED}; the orchestrator explicitly sets \texttt{processing\_status = "FAILED"} with diagnostic \texttt{processing\_error} details.
+  \item \textbf{Encrypted or Corrupted PDFs:} Dedicated \texttt{EncryptedPDFError}, \texttt{CorruptedDocumentError}, \texttt{ScannedPDFRequiresOCRError}, and \texttt{UnsupportedFormatError} exceptions bubble up cleanly without crashing background workers.
+  \item \textbf{Negated Policy Safeguards:} Compliance language containing explicit prohibitions (e.g., \textit{``No calls after 7 pm are permitted''}, \textit{``No pool account is used''}) is checked across a 25-character negation window so compliant negative statements do not trigger false \texttt{NON\_COMPLIANT} alerts.
+  \item \textbf{External Microservice Resilience:} HTTP failures against external processor or AI URLs raise structured \texttt{RuntimeError} exceptions mapped cleanly to HTTP \texttt{502 Bad Gateway}.
+\end{itemize}
+
+\clearpage
+
+% ==============================================================================
+% Section 3: Database Architecture
+% ==============================================================================
+\section{Database, Migration \& Vector Storage Architecture}
+
+The persistence tier uses a dual-compatible SQLAlchemy 2.0 ORM architecture that runs locally on SQLite (with WAL mode and foreign-key enforcement) and scales directly to PostgreSQL 16 with \texttt{pgvector} via \texttt{docker-compose.yml}, Alembic migration \texttt{0001\_initial\_initial\_schema.py}, and \texttt{db/postgres\_schema.sql}.
+
+\subsection{Complete 18-Table Normalized Schema}
+\begin{longtable}{@{}p{4.6cm} p{3.1cm} p{8.1cm}@{}}
+\toprule
+\textbf{Table Name} & \textbf{Subdomain} & \textbf{Purpose \& Key Columns} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Table Name} & \textbf{Subdomain} & \textbf{Purpose \& Key Columns} \\
+\midrule
+\endhead
+\texttt{organizations} & Identity & Stores tenant entity profiles (\texttt{org\_id}, \texttt{industry\_category}, \texttt{subcategory}, \texttt{selected\_domains\_json}). \\
+\texttt{users} & Identity & Authenticated accounts with salted PBKDF2 hash, \texttt{role} (\texttt{org\_user}, \texttt{reviewer}, \texttt{admin}), and \texttt{organization\_id}. \\
+\texttt{industry\_categories} & Taxonomy & Seeds the 4 primary regulatory sectors and category applicability notes. \\
+\texttt{compliance\_domains} & Taxonomy & Seeds 12 domain codes (\texttt{GOV} through \texttt{DOC}) mapped to applicable categories. \\
+\texttt{document\_groups} & Taxonomy & Mid-level document catalogue hierarchy grouping policy/procedure types. \\
+\texttt{document\_types} & Taxonomy & Cascading document types plus always-available \texttt{OTHER\_ORG\_SPECIFIC} and \texttt{GENERIC\_UPLOAD}. \\
+\texttt{documents} & Documents & Artifact metadata, SHA-256 hash, AI suggestions, classification status, and pipeline status tracking. \\
+\texttt{document\_domain\_tags} & Documents & Many-to-many document-to-domain link preventing duplicate file storage. \\
+\texttt{document\_paragraphs} & Processing & Page-numbered, heading-scoped, raw \& PII-redacted paragraphs indexed by \texttt{paragraph\_id}. \\
+\texttt{regulatory\_sources} & Knowledge Base & 36 official statutory circulars/directions with source IDs, dates, and URLs. \\
+\texttt{compliance\_rules} & Knowledge Base & 113 master rules (\texttt{CR-*}) with expected evidence, evaluation type, and review flags. \\
+\texttt{rule\_evidence\_mappings} & Knowledge Base & 257 rule-to-document-type evidence mappings supporting evidence retrieval. \\
+\texttt{rule\_applicability\_conditions} & Knowledge Base & 452 \texttt{(rule\_id, industry\_category)} applicability thresholds \& status flags. \\
+\texttt{rule\_ambiguity\_logs} & Knowledge Base & 32 tracked regulatory ambiguity items requiring human compliance clarification. \\
+\texttt{rule\_embeddings} & Vector Store & 256-dim dense semantic vectors per master rule for cosine similarity search. \\
+\texttt{paragraph\_embeddings} & Vector Store & Tenant-scoped 256-dim embeddings per extracted document paragraph. \\
+\texttt{evaluation\_results} & Compliance Output & Traceable findings (\texttt{evaluation\_id}, \texttt{rule\_id}, 4-state status, confidence, reviewer notes). \\
+\texttt{audit\_logs} & Security & Immutable append-only audit log of authentication, uploads, reviews, and security blocks. \\
+\bottomrule
+\end{longtable}
+
+\subsection{Dataset Seeding \& Schema Migration Governance}
+On application startup, \texttt{app/integrations/seed\_loader.py} reads the bundled workbook \texttt{data/Master\_Compliance\_Rules\_Dataset\_v1.0.xlsx} idempotently, populates all taxonomy and regulatory knowledge base tables, and invokes \texttt{index\_all\_rules()} to materialize the semantic vector store. Schema changes are versioned in \texttt{alembic/versions/0001\_initial\_initial\_schema.py} and augmented in PostgreSQL by IVFFlat cosine indexes in \texttt{db/postgres\_schema.sql}.
+
+\clearpage
+
+% ==============================================================================
+% Section 4: REST API Matrix
+% ==============================================================================
+\section{REST API Endpoint Matrix}
+
+\begin{longtable}{@{}p{1.6cm} p{6.2cm} p{2.7cm} p{5.3cm}@{}}
+\toprule
+\textbf{Method} & \textbf{Endpoint Path} & \textbf{Auth / Role} & \textbf{Description} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Method} & \textbf{Endpoint Path} & \textbf{Auth / Role} & \textbf{Description} \\
+\midrule
+\endhead
+\texttt{GET} & \texttt{/health} & Public & System health, orchestrator, adapter \& dataset telemetry. \\
+\texttt{POST} & \texttt{/api/v1/auth/register} & Public & Strict self-registration (\texttt{org\_user}, unbound org only). \\
+\texttt{POST} & \texttt{/api/v1/auth/bootstrap-admin} & One-Time & Provisions the initial platform administrator (if 0 exist). \\
+\texttt{POST} & \texttt{/api/v1/auth/users} & \texttt{admin} & Provisions \texttt{reviewer}, \texttt{admin}, or pre-bound accounts. \\
+\texttt{POST} & \texttt{/api/v1/auth/login} & Public & Issues HS256 JWT (rate-limited at 10 failures / 60s). \\
+\texttt{GET} & \texttt{/api/v1/auth/me} & Authenticated & Returns current user identity and organization scope. \\
+\texttt{POST} & \texttt{/api/v1/organizations} & Authenticated & Creates organization \& auto-binds unbound \texttt{org\_user}. \\
+\texttt{GET} & \texttt{/api/v1/organizations/\{id\}/dashboard} & Tenant-Scoped & Aggregated document counts \& evaluation summary. \\
+\texttt{GET} & \texttt{/api/v1/taxonomy/categories} & Public & Lists the 4 industry categories \& subcategories. \\
+\texttt{GET} & \texttt{/api/v1/taxonomy/domains} & Public & Lists domains filtered by industry category. \\
+\texttt{GET} & \texttt{/api/v1/taxonomy/document-hierarchy} & Public & 5-level dropdown hierarchy + generic/other options. \\
+\texttt{GET} & \texttt{/api/v1/taxonomy/rules} & Public & Queries master rules by category, domain code, or keyword. \\
+\texttt{POST} & \texttt{/api/v1/documents/upload} & Tenant-Scoped & Structured or Generic upload (sync or \texttt{async\_mode}). \\
+\texttt{POST} & \texttt{/api/v1/documents/\{id\}/reprocess} & Tenant-Scoped & Re-runs extraction \& paragraph vector indexing. \\
+\texttt{POST} & \texttt{/api/v1/documents/\{id\}/classify} & Tenant-Scoped & Runs AI classification without asserting legal applicability. \\
+\texttt{POST} & \texttt{/api/v1/documents/\{id\}/classification/confirm} & Tenant-Scoped & User confirms or overrides AI classification tags. \\
+\texttt{PATCH} & \texttt{/api/v1/documents/\{id\}/tags} & Tenant-Scoped & Updates multi-domain tags without duplicating file storage. \\
+\texttt{POST} & \texttt{/api/v1/documents/\{id\}/evaluate} & Tenant-Scoped & Runs rule retrieval \& paragraph-level evaluation. \\
+\texttt{POST} & \texttt{/api/v1/documents/\{id\}/orchestrate} & Tenant-Scoped & Executes full orchestrator pipeline end-to-end. \\
+\texttt{GET} & \texttt{/api/v1/documents/\{id\}/status} & Tenant-Scoped & Polls processing, classification \& evaluation statuses. \\
+\texttt{GET} & \texttt{/api/v1/documents/\{id\}/evaluation} & Tenant-Scoped & Fetches paragraph-level findings \& 4-state counts. \\
+\texttt{PATCH} & \texttt{/api/v1/documents/\{id\}/evaluations/\{ev\}/review} & \texttt{reviewer}/\texttt{admin} & Human compliance sign-off \& override tracking. \\
+\texttt{GET} & \texttt{/api/v1/documents/\{id\}/evaluation/export} & Tenant-Scoped & Downloads audit report in CSV or JSON format. \\
+\texttt{GET} & \texttt{/api/v1/documents/\{id\}/download} & Tenant-Scoped & Path-traversal-safe inline preview or download. \\
+\texttt{POST} & \texttt{/api/v1/kb/rules/search} & Public & Hybrid semantic + metadata vector rule search. \\
+\texttt{GET} & \texttt{/api/v1/kb/sources} & Public & Lists all 36 regulatory sources. \\
+\texttt{GET} & \texttt{/api/v1/kb/rules/\{rule\_id\}} & Public & Full rule traceability, applicability \& evidence mappings. \\
+\texttt{GET} & \texttt{/api/v1/kb/ambiguities} & Public & Lists flagged regulatory ambiguity items. \\
+\texttt{POST} & \texttt{/api/v1/kb/reindex} & \texttt{admin} & Recomputes all rule \& paragraph vector embeddings. \\
+\texttt{GET} & \texttt{/api/v1/audit/logs} & \texttt{admin}/\texttt{reviewer} & Queries immutable platform security \& activity audit trail. \\
+\bottomrule
+\end{longtable}
+
+% ==============================================================================
+% Section 5: Security Architecture
+% ==============================================================================
+\section{Enterprise Security \& Governance Controls}
+
+\begin{enumerate}
+  \item \textbf{Cryptographic Authentication:} Per-user 16-byte salt with \texttt{PBKDF2-HMAC-SHA256} (200,000 iterations) and constant-time digest verification, paired with HS256 JWT tokens.
+  \item \textbf{Privilege-Escalation \& IDOR Defense:} Public signup rejects elevated roles (\texttt{403}) and pre-existing \texttt{organization\_id} binding (\texttt{403}); cross-tenant resource access attempts by \texttt{org\_user} return \texttt{403} and record \texttt{ACCESS\_DENIED\_CROSS\_TENANT} in \texttt{audit\_logs}.
+  \item \textbf{Upload Hardening:} Extension allowlist (\texttt{.pdf}, \texttt{.docx}, \texttt{.txt}, \texttt{.md}), binary magic-byte inspection (\texttt{\%PDF-}, \texttt{PK\textbackslash x03\textbackslash x04}), 20 MB cap (\texttt{413}), UUID filenames, canonical path confinement on downloads, and SHA-256 checksums.
+  \item \textbf{PII Redaction Before External AI Calls:} \texttt{app/security/pii\_redactor.py} masks Indian Aadhaar, PAN, IFSC codes, phone numbers, and email addresses into \texttt{redacted\_text} before transmitting snippets outside storage.
+  \item \textbf{Security Headers \& Brute-Force Mitigation:} Middleware attaches \texttt{X-Request-ID}, \texttt{Cache-Control: no-store}, \texttt{X-Content-Type-Options: nosniff}, and \texttt{X-Frame-Options: DENY}; login attempts throttle with \texttt{429 Too Many Requests}.
+\end{enumerate}
+
+% ==============================================================================
+% Section 6: Deployment & Verification
+% ==============================================================================
+\section{Deployment \& Verification Summary}
+
+\begin{lstlisting}[language=bash]
+# 1. Start PostgreSQL + pgvector and CompliCheck Backend via Docker Compose
+docker compose up --build -d
+
+# 2. Or Run Standalone Development Server (Auto-Seeds SQLite + Swagger UI)
+python run.py
+
+# 3. Apply Alembic Schema Migrations
+alembic upgrade head
+\end{lstlisting}
+
+\begin{calloutbox}[AccentTeal]{Production Checklist}
+\begin{itemize}
+  \item Replace the development \texttt{COMPLICHECK\_JWT\_SECRET} with a cryptographically random 32+ byte secret.
+  \item Configure \texttt{COMPLICHECK\_DATABASE\_URL} for PostgreSQL 16 + \texttt{pgvector} and run \texttt{db/postgres\_schema.sql}.
+  \item Restrict \texttt{COMPLICHECK\_CORS\_ORIGINS} strictly to deployed HTTPS frontend origins.
+\end{itemize}
+\end{calloutbox}
+
+\end{document}

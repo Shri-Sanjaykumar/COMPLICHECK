@@ -1,4 +1,4 @@
-"""Integration Adapter for Ved Amte's Document Processing Module (Role 6)."""
+"""Integration Adapter for the Document Processing Module (Local or HTTP Microservice)."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ def extract_paragraphs_for_document(
     file_path: Path,
     extension: str,
 ) -> List[Dict[str, Any]]:
-    """Call external processor service if configured, otherwise run built-in Ved pipeline."""
+    """Call external processor service if configured, otherwise run built-in document processing pipeline."""
     if settings.processor_service_url:
         url = settings.processor_service_url.rstrip("/") + "/process"
         with open(file_path, "rb") as f:

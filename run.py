@@ -1,4 +1,4 @@
-"""One-command startup for CompliCheck Backend API (Role 5 - Shri Sanjaykumar)."""
+"""One-command startup for CompliCheck Backend API & Orchestrator."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Kathan Shethia (Role 7): Vector Database Indexing & Hybrid Metadata + Semantic Rule Retrieval."""
+"""Vector Database Indexing & Hybrid Metadata + Semantic Rule Retrieval Engine."""
 
 from __future__ import annotations
 

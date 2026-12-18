@@ -1,4 +1,4 @@
-"""Kathan Shethia (Role 7): Knowledge Base & Vector Database Retrieval APIs."""
+"""Regulatory Knowledge Base & Vector Database Retrieval APIs."""
 
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ class VectorRuleSearchRequest(BaseModel):
 
 @router.post("/rules/search")
 def search_rules_vector(payload: VectorRuleSearchRequest, db: Session = Depends(get_db)):
-    """Semantic + metadata hybrid vector search returning traceable rules for Ayush / UI."""
+    """Semantic + metadata hybrid vector search returning traceable rules for AI Evaluation & UI."""
     results = semantic_rule_search(
         db,
         query_text=payload.query_text,

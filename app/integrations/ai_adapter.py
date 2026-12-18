@@ -1,8 +1,8 @@
-"""Integration Adapter for Ayush King Sahu's AI Classification & Evaluation Services (Role 8).
+"""Integration Adapter for AI Classification & Compliance Evaluation Services.
 
 Supports:
   1. External HTTP AI service (when COMPLICHECK_AI_SERVICE_URL is set)
-  2. Built-in rule-grounded local adapter (for Phase 1 end-to-end dev & testing before AI plug-in).
+  2. Built-in rule-grounded local adapter (for standalone execution & testing).
 """
 
 from __future__ import annotations
@@ -122,7 +122,7 @@ def _match_rules_for_document(
     document_type_name: Optional[str],
     top_k: int,
 ) -> List[Dict[str, Any]]:
-    """Delegate Rule Retrieval to Kathan's Vector DB semantic_rule_search."""
+    """Delegate rule retrieval to the Vector Store semantic_rule_search engine."""
     return semantic_rule_search(
         db,
         query_text=paragraph_text,

@@ -384,7 +384,7 @@
           "Organizations"
         ],
         "summary": "Get Organization Dashboard",
-        "description": "Aggregated counts & recent uploads for Jagadish's Dashboard screen.",
+        "description": "Aggregated compliance counts & recent uploads for the Frontend Dashboard screen.",
         "operationId": "get_organization_dashboard_api_v1_organizations__org_id__dashboard_get",
         "security": [
           {
@@ -498,7 +498,7 @@
           "Taxonomy & Master Rules"
         ],
         "summary": "Get Document Hierarchy",
-        "description": "5-Level cascading dropdown structure for Jagadish (always includes Generic / Other options).",
+        "description": "5-Level cascading dropdown structure for the Frontend Client (always includes Generic / Other options).",
         "operationId": "get_document_hierarchy_api_v1_taxonomy_document_hierarchy_get",
         "parameters": [
           {
@@ -910,7 +910,7 @@
           "Documents & Evaluation"
         ],
         "summary": "Reprocess Document",
-        "description": "Re-run Ved's paragraph extraction + Kathan's paragraph vector indexing.",
+        "description": "Re-run document paragraph extraction and semantic vector indexing.",
         "operationId": "reprocess_document_api_v1_documents__document_id__reprocess_post",
         "security": [
           {
@@ -1011,7 +1011,7 @@
           "Documents & Evaluation"
         ],
         "summary": "Classify Document Endpoint",
-        "description": "Run or re-run AI-assisted document classification (Ayush Part 1) and return suggested tags.",
+        "description": "Run or re-run AI-assisted document classification and return suggested tags.",
         "operationId": "classify_document_endpoint_api_v1_documents__document_id__classify_post",
         "security": [
           {
@@ -1170,7 +1170,7 @@
           "Documents & Evaluation"
         ],
         "summary": "Evaluate Document",
-        "description": "Trigger Ayush's Rule Retrieval + Paragraph-level AI Evaluation (sync or async_mode=true).",
+        "description": "Trigger hybrid rule retrieval and paragraph-level AI compliance evaluation (sync or async_mode=true).",
         "operationId": "evaluate_document_api_v1_documents__document_id__evaluate_post",
         "security": [
           {
@@ -1223,13 +1223,72 @@
         }
       }
     },
+    "/api/v1/documents/{document_id}/orchestrate": {
+      "post": {
+        "tags": [
+          "Documents & Evaluation"
+        ],
+        "summary": "Orchestrate Document Pipeline",
+        "description": "Execute end-to-end backend orchestration across extraction, indexing, classification, and compliance evaluation.",
+        "operationId": "orchestrate_document_pipeline_api_v1_documents__document_id__orchestrate_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Document Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrchestrateDocumentRequest",
+                "default": {
+                  "reprocess": false,
+                  "top_k_rules": 5
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/documents/{document_id}/status": {
       "get": {
         "tags": [
           "Documents & Evaluation"
         ],
         "summary": "Get Document Status",
-        "description": "Lightweight status endpoint for Jagadish's frontend polling.",
+        "description": "Lightweight processing, classification, and evaluation status endpoint for frontend polling.",
         "operationId": "get_document_status_api_v1_documents__document_id__status_get",
         "security": [
           {
@@ -1277,7 +1336,7 @@
           "Documents & Evaluation"
         ],
         "summary": "Get Document Evaluation",
-        "description": "Return structured JSON paragraph-level compliance results for Jagadish's dashboard.",
+        "description": "Return structured JSON paragraph-level compliance results for the dashboard.",
         "operationId": "get_document_evaluation_api_v1_documents__document_id__evaluation_get",
         "security": [
           {
@@ -1445,7 +1504,7 @@
           "Knowledge Base & Vector Search"
         ],
         "summary": "Search Rules Vector",
-        "description": "Semantic + metadata hybrid vector search returning traceable rules for Ayush / UI.",
+        "description": "Semantic + metadata hybrid vector search returning traceable rules for AI Evaluation & UI.",
         "operationId": "search_rules_vector_api_v1_kb_rules_search_post",
         "requestBody": {
           "content": {
@@ -2126,6 +2185,38 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "OrchestrateDocumentRequest": {
+        "properties": {
+          "reprocess": {
+            "type": "boolean",
+            "title": "Reprocess",
+            "default": false
+          },
+          "top_k_rules": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Top K Rules",
+            "default": 5
+          },
+          "domain_filter": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Filter"
+          }
+        },
+        "type": "object",
+        "title": "OrchestrateDocumentRequest"
       },
       "OrganizationCreateRequest": {
         "properties": {

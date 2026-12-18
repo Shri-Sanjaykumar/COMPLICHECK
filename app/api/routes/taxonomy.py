@@ -65,7 +65,7 @@ def get_document_hierarchy(
     search: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
 ):
-    """5-Level cascading dropdown structure for Jagadish (always includes Generic / Other options)."""
+    """5-Level cascading dropdown structure for the Frontend Client (always includes Generic / Other options)."""
     groups = db.query(DocumentGroup).order_by(DocumentGroup.id).all()
     doc_types = db.query(DocumentType).order_by(DocumentType.is_generic_option, DocumentType.name).all()
 

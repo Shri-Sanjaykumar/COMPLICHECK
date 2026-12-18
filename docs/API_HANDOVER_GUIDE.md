@@ -1,31 +1,31 @@
-# CompliCheck Backend API Documentation — Frontend Integration Handover
+# CompliCheck Backend API Documentation — Client Integration Guide
 
-**Prepared by:** Shri Sanjaykumar (Role 5 — Backend, API & Document Management)  
-**For:** Jagadish Pothuraju (Role 9 — Frontend Developer: React + Vite + Tailwind CSS)  
-**Architecture Note:** Frontend and Backend run as **two separate services on separate machines/environments**.  
-**Companion Files to Share Together:**
-1. This document (`API_HANDOVER_FOR_JAGADISH.md`)
-2. Postman Collection (`CompliCheck_Backend_Postman_Collection.json` — ready to import in Postman / Thunder Client)
-3. OpenAPI 3.1 Spec (`openapi.json`)
+**Scope:** CompliCheck REST APIs, Pipeline Orchestrator, Database & Knowledge Base  
+**Architecture Note:** Frontend Client and Backend API Service operate as **decoupled services** across local or remote hosts.  
+**Companion Artifacts:**
+1. This guide (`API_HANDOVER_GUIDE.md`)
+2. Architecture Specification (`CompliCheck_Backend_Architecture.pdf`, `.docx`, and `overleaf/CompliCheck_Backend_Architecture.tex`)
+3. Postman Collection (`CompliCheck_Backend_Postman_Collection.json`)
+4. OpenAPI 3.1 Spec (`openapi.json`)
 
 ---
 
-## 0. Connecting Separate Systems (Frontend Laptop ↔ Backend System)
+## 0. Connecting Decoupled Frontend & Backend Hosts
 
-### Option A — Over Same Wi-Fi / LAN (Recommended for Team Dev)
-- **On Sanjay's Backend Machine:**
+### Option A — Over Same LAN / Wi-Fi
+- **Backend Host:**
   1. Set `COMPLICHECK_HOST=0.0.0.0` in `.env` (or run `uvicorn app.api.main:app --host 0.0.0.0 --port 8000`).
-  2. Add Jagadish's frontend URL to `COMPLICHECK_CORS_ORIGINS` in `.env` (e.g., `http://192.168.1.25:5173,http://localhost:5173`).
-  3. Find Sanjay's IP (`ipconfig` -> IPv4 Address, e.g. `192.168.1.10`) and allow port `8000` in Windows Firewall.
-- **On Jagadish's Frontend Machine:**
-  - Set `VITE_API_BASE_URL=http://<SANJAY_IP>:8000` in React `.env`.
+  2. Add the frontend origin to `COMPLICHECK_CORS_ORIGINS` in `.env` (e.g., `http://192.168.1.25:5173,http://localhost:5173`).
+  3. Find the backend LAN IP (`ipconfig` -> IPv4 Address, e.g. `192.168.1.10`) and allow port `8000` in Windows Firewall.
+- **Frontend Host:**
+  - Set `VITE_API_BASE_URL=http://<BACKEND_HOST_IP>:8000` in React `.env`.
 
-### Option B — Over Internet / Tunnel (Different Networks)
-- **On Sanjay's Backend Machine:** Run `ngrok http 8000` or Cloudflare Tunnel (`cloudflared tunnel --url http://127.0.0.1:8000`), and add Jagadish's origin to `COMPLICHECK_CORS_ORIGINS`.
-- **On Jagadish's Frontend Machine:** Set `VITE_API_BASE_URL=https://<tunnel-url>` in React `.env`.
+### Option B — Over Internet / Tunnel
+- **Backend Host:** Expose port `8000` via Cloudflare Tunnel or `ngrok http 8000`, and add the deployed frontend origin to `COMPLICHECK_CORS_ORIGINS`.
+- **Frontend Host:** Set `VITE_API_BASE_URL=https://<tunnel-url>` in React `.env`.
 
-### Option C — Local Standalone Mode on Jagadish's Machine
-- Jagadish can also run this backend folder locally with `python run.py` and point `VITE_API_BASE_URL=http://127.0.0.1:8000`.
+### Option C — Local Standalone Mode
+- Run `python run.py` locally and point `VITE_API_BASE_URL=http://127.0.0.1:8000`.
 
 ### React Axios / Fetch Helper Pattern
 ```ts
@@ -55,8 +55,8 @@ export function authHeaders(token: string) {
 - **Request JSON:**
   ```json
   {
-    "email": "jagadish@northstar.in",
-    "full_name": "Jagadish Pothuraju",
+    "email": "compliance.user@northstar.in",
+    "full_name": "Compliance Officer",
     "password": "StrongPassword#2026",
     "role": "org_user"
   }
@@ -70,8 +70,8 @@ export function authHeaders(token: string) {
     "expires_in_minutes": 480,
     "user": {
       "user_id": "USR-A1B2C3D4E5",
-      "email": "jagadish@northstar.in",
-      "full_name": "Jagadish Pothuraju",
+      "email": "compliance.user@northstar.in",
+      "full_name": "Compliance Officer",
       "role": "org_user",
       "organization_id": null
     }
@@ -83,7 +83,7 @@ export function authHeaders(token: string) {
 - **Request JSON:**
   ```json
   {
-    "email": "jagadish@northstar.in",
+    "email": "compliance.user@northstar.in",
     "password": "StrongPassword#2026"
   }
   ```
@@ -398,8 +398,9 @@ const res = await fetch(`${API_BASE}/api/v1/documents/upload`, {
     "human_review_required": false
   }
   ```
-- **Re-Extract Paragraphs (Ved Module):** `POST /api/v1/documents/{document_id}/reprocess`
-- **Knowledge Base & Vector Search (Kathan Module):** `GET /api/v1/kb/sources`, `POST /api/v1/kb/rules/search`, `GET /api/v1/kb/rules/{rule_id}`, `GET /api/v1/kb/ambiguities`, `POST /api/v1/kb/reindex` (`admin` only)
+- **End-to-End Orchestrator Pipeline:** `POST /api/v1/documents/{document_id}/orchestrate` *(executes extraction, vector indexing, AI classification when needed, rule retrieval, and paragraph evaluation in one call)*
+- **Re-Extract Paragraphs (Document Processing Module):** `POST /api/v1/documents/{document_id}/reprocess`
+- **Knowledge Base & Vector Search:** `GET /api/v1/kb/sources`, `POST /api/v1/kb/rules/search`, `GET /api/v1/kb/rules/{rule_id}`, `GET /api/v1/kb/ambiguities`, `POST /api/v1/kb/reindex` (`admin` only)
 - **Download Audit Report (CSV or JSON):** `GET /api/v1/documents/{document_id}/evaluation/export?format=csv` (or `format=json`)
 
 ### 9B. Fetch Paragraph-Level Results Dashboard

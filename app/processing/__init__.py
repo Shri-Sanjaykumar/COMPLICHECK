@@ -1,1 +1,1 @@
-"""Ved Amte (Role 6): Document Processing, Page Preservation, Paragraph Segmentation & OCR Module."""
+"""Document Processing Module: PDF/DOCX/TXT Extraction, Page Preservation, Paragraph Segmentation & OCR."""

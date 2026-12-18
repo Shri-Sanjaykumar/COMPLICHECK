@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-TEST_DB = ROOT / "storage" / "test_main_sanjay.db"
+TEST_DB = ROOT / "storage" / "test_complicheck.db"
 os.makedirs(TEST_DB.parent, exist_ok=True)
 if TEST_DB.exists():
     TEST_DB.unlink()

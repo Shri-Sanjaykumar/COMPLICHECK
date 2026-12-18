@@ -1,1 +1,1 @@
-"""Kathan Shethia (Role 7): Vector Database & Semantic Rule Retrieval Module."""
+"""Vector Database & Semantic Rule Retrieval Module (256-dim Embeddings & pgvector Ready)."""

@@ -15,19 +15,19 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.database import get_db, session_scope
-from app.integrations.ai_adapter import (
-    evaluate_document_paragraphs,
-    suggest_document_classification,
-)
-from app.integrations.processor_adapter import extract_paragraphs_for_document
+from app.database import get_db
+from app.integrations.ai_adapter import suggest_document_classification
 from app.models import (
     Document,
     DocumentDomainTag,
-    DocumentParagraph,
     EvaluationResult,
     Organization,
     User,
+)
+from app.orchestrator import (
+    bg_evaluate_document,
+    bg_process_and_classify,
+    orchestrator,
 )
 from app.schemas import (
     ClassificationConfirmRequest,
@@ -35,11 +35,11 @@ from app.schemas import (
     DocumentTagsUpdateRequest,
     EvaluateDocumentRequest,
     EvaluationReviewRequest,
+    OrchestrateDocumentRequest,
 )
 from app.security.auth import get_current_user, require_roles
 from app.security.tenant import enforce_org_access, write_audit_log
 from app.security.upload_guard import validate_and_store_upload
-from app.vectordb.vector_store import index_document_paragraphs
 
 router = APIRouter(prefix="/api/v1/documents", tags=["Documents & Evaluation"])
 
@@ -89,140 +89,7 @@ def _serialize_doc(doc: Document) -> dict:
     }
 
 
-def _process_and_classify_core(
-    db: Session,
-    *,
-    doc: Document,
-    stored_path: Path,
-    extension: str,
-    mode: str,
-    parsed_domains: List[str],
-) -> None:
-    para_objs: List[DocumentParagraph] = []
-    try:
-        extracted = extract_paragraphs_for_document(
-            document_id=doc.document_id,
-            file_path=stored_path,
-            extension=extension,
-        )
-        db.query(DocumentParagraph).filter_by(document_id=doc.document_id).delete()
-        for item in extracted:
-            p_obj = DocumentParagraph(
-                paragraph_id=item["paragraph_id"],
-                document_id=doc.document_id,
-                organization_id=doc.organization_id,
-                page_number=item["page_number"],
-                section_index=item["section_index"],
-                heading_context=item.get("heading_context", "General"),
-                text=item["text"],
-                redacted_text=item.get("redacted_text", item["text"]),
-                char_count=item.get("char_count", len(item["text"])),
-                word_count=item.get("word_count", len(item["text"].split())),
-                is_ocr=bool(item.get("is_ocr", False)),
-            )
-            db.add(p_obj)
-            para_objs.append(p_obj)
-        if not para_objs:
-            doc.processing_status = "FAILED"
-            doc.processing_error = "No readable text or paragraphs found in uploaded document."
-            doc.section_count = 0
-        else:
-            db.flush()
-            index_document_paragraphs(db, doc.document_id)
-            doc.processing_status = "COMPLETED"
-            doc.processing_error = None
-            doc.section_count = len(para_objs)
-    except Exception as exc:
-        doc.processing_status = "FAILED"
-        doc.processing_error = str(exc)
-
-    if doc.processing_status == "COMPLETED" and (mode == "GENERIC" or not parsed_domains):
-        try:
-            suggestion = suggest_document_classification(document=doc, paragraphs=para_objs)
-            doc.ai_suggested_category = suggestion.get("suggested_category")
-            sugg_doms = suggestion.get("suggested_domains", [])
-            doc.ai_suggested_domains_json = json.dumps(sugg_doms)
-            doc.ai_suggested_doc_type = suggestion.get("suggested_doc_type")
-            doc.ai_confidence = suggestion.get("confidence")
-            doc.ai_uncertainty_flag = bool(suggestion.get("uncertainty_flag", False))
-            doc.classification_status = "AI_SUGGESTED_NEEDS_CONFIRMATION"
-            for dom in sugg_doms:
-                if dom not in parsed_domains:
-                    db.add(DocumentDomainTag(document_id=doc.document_id, domain_code=dom, is_ai_suggested=True, is_confirmed=False))
-            if not doc.primary_domain_code and sugg_doms:
-                doc.primary_domain_code = sugg_doms[0]
-        except Exception:
-            doc.classification_status = "AI_SUGGESTED_NEEDS_CONFIRMATION"
-            doc.ai_uncertainty_flag = True
-
-
-def _bg_process_and_classify(
-    document_id: str,
-    stored_path_str: str,
-    extension: str,
-    mode: str,
-    parsed_domains: List[str],
-) -> None:
-    with session_scope() as db:
-        doc = db.query(Document).filter_by(document_id=document_id).first()
-        if not doc:
-            return
-        _process_and_classify_core(
-            db,
-            doc=doc,
-            stored_path=Path(stored_path_str),
-            extension=extension,
-            mode=mode,
-            parsed_domains=parsed_domains,
-        )
-
-
-def _run_evaluation_core(
-    db: Session,
-    *,
-    doc: Document,
-    doms: List[str],
-    top_k_rules: int,
-) -> None:
-    try:
-        findings = evaluate_document_paragraphs(
-            db,
-            document=doc,
-            paragraphs=sorted(doc.paragraphs, key=lambda x: x.section_index),
-            domain_codes=doms,
-            top_k_rules=top_k_rules,
-        )
-        db.query(EvaluationResult).filter_by(document_id=doc.document_id).delete()
-        for f in findings:
-            db.add(
-                EvaluationResult(
-                    evaluation_id=f["evaluation_id"],
-                    document_id=doc.document_id,
-                    organization_id=doc.organization_id,
-                    paragraph_id=f["paragraph_id"],
-                    page_number=f["page_number"],
-                    rule_id=f["rule_id"],
-                    compliance_status=f["compliance_status"],
-                    explanation=f["explanation"],
-                    source_reference=f.get("source_reference"),
-                    official_source_url=f.get("official_source_url"),
-                    confidence=f.get("confidence", 0.8),
-                    human_review_required=bool(f.get("human_review_required", False)),
-                )
-            )
-        doc.evaluation_status = "COMPLETED"
-        doc.evaluation_error = None
-    except Exception as exc:
-        doc.evaluation_status = "FAILED"
-        doc.evaluation_error = str(exc)
-
-
-def _bg_evaluate_document(document_id: str, doms: List[str], top_k_rules: int) -> None:
-    with session_scope() as db:
-        doc = db.query(Document).filter_by(document_id=document_id).first()
-        if not doc:
-            return
-        _run_evaluation_core(db, doc=doc, doms=doms, top_k_rules=top_k_rules)
+# Pipeline execution delegated to app.orchestrator.pipeline.ComplianceOrchestrator
 
 
 @router.post("/upload", status_code=201)
@@ -296,7 +163,7 @@ async def upload_document(
 
     if async_mode:
         background_tasks.add_task(
-            _bg_process_and_classify,
+            bg_process_and_classify,
             doc_id,
             str(stored.stored_path),
             stored.extension,
@@ -304,7 +171,7 @@ async def upload_document(
             parsed_domains,
         )
     else:
-        _process_and_classify_core(
+        orchestrator.process_and_classify(
             db,
             doc=doc,
             stored_path=stored.stored_path,
@@ -395,7 +262,7 @@ def reprocess_document(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Re-run Ved's paragraph extraction + Kathan's paragraph vector indexing."""
+    """Re-run document paragraph extraction and semantic vector indexing."""
     doc = db.query(Document).filter_by(document_id=document_id, is_deleted=False).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
@@ -406,7 +273,7 @@ def reprocess_document(
         raise HTTPException(status_code=404, detail="Original uploaded file missing from storage")
 
     parsed_domains = [t.domain_code for t in doc.domain_tags]
-    _process_and_classify_core(
+    orchestrator.process_and_classify(
         db,
         doc=doc,
         stored_path=stored_path,
@@ -471,7 +338,7 @@ def classify_document_endpoint(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Run or re-run AI-assisted document classification (Ayush Part 1) and return suggested tags."""
+    """Run or re-run AI-assisted document classification and return suggested tags."""
     doc = db.query(Document).filter_by(document_id=document_id, is_deleted=False).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
@@ -600,7 +467,7 @@ def evaluate_document(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Trigger Ayush's Rule Retrieval + Paragraph-level AI Evaluation (sync or async_mode=true)."""
+    """Trigger hybrid rule retrieval and paragraph-level AI compliance evaluation (sync or async_mode=true)."""
     doc = db.query(Document).filter_by(document_id=document_id, is_deleted=False).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
@@ -623,7 +490,7 @@ def evaluate_document(
             details={"async_mode": True, "domains": doms},
         )
         db.commit()
-        background_tasks.add_task(_bg_evaluate_document, document_id, doms, payload.top_k_rules)
+        background_tasks.add_task(bg_evaluate_document, document_id, doms, payload.top_k_rules)
         return {
             "document_id": document_id,
             "organization_id": doc.organization_id,
@@ -632,7 +499,7 @@ def evaluate_document(
         }
 
     db.flush()
-    _run_evaluation_core(db, doc=doc, doms=doms, top_k_rules=payload.top_k_rules)
+    orchestrator.evaluate_document(db, doc=doc, domain_codes=doms, top_k_rules=payload.top_k_rules)
     write_audit_log(
         db,
         action="DOCUMENT_EVALUATED",
@@ -646,13 +513,46 @@ def evaluate_document(
     return get_document_evaluation(document_id=document_id, user=user, db=db)
 
 
+@router.post("/{document_id}/orchestrate")
+def orchestrate_document_pipeline(
+    document_id: str,
+    payload: OrchestrateDocumentRequest = OrchestrateDocumentRequest(),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Execute end-to-end backend orchestration across extraction, indexing, classification, and compliance evaluation."""
+    doc = db.query(Document).filter_by(document_id=document_id, is_deleted=False).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    enforce_org_access(db, user=user, target_org_id=doc.organization_id, resource_type="Orchestration", resource_id=document_id)
+
+    result = orchestrator.orchestrate_end_to_end(
+        db,
+        doc=doc,
+        reprocess=payload.reprocess,
+        top_k_rules=payload.top_k_rules,
+        domain_filter=payload.domain_filter,
+    )
+    write_audit_log(
+        db,
+        action="DOCUMENT_ORCHESTRATED",
+        resource_type="Document",
+        resource_id=document_id,
+        user=user,
+        organization_id=doc.organization_id,
+        details=result["stages"],
+    )
+    db.commit()
+    return result
+
+
 @router.get("/{document_id}/status", response_model=DocumentStatusOut)
 def get_document_status(
     document_id: str,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Lightweight status endpoint for Jagadish's frontend polling."""
+    """Lightweight processing, classification, and evaluation status endpoint for frontend polling."""
     doc = db.query(Document).filter_by(document_id=document_id, is_deleted=False).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
@@ -682,7 +582,7 @@ def get_document_evaluation(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Return structured JSON paragraph-level compliance results for Jagadish's dashboard."""
+    """Return structured JSON paragraph-level compliance results for the dashboard."""
     doc = db.query(Document).filter_by(document_id=document_id, is_deleted=False).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")

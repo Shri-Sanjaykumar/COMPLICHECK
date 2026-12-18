@@ -1,9 +1,10 @@
-"""CompliCheck FastAPI Entrypoint (Role 5 - Shri Sanjaykumar)."""
+"""CompliCheck Backend API & Orchestrator Entrypoint."""
 
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
+from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -56,8 +57,10 @@ def healthcheck():
         "status": "healthy",
         "service": settings.app_name,
         "version": settings.app_version,
+        "orchestrator": "ComplianceOrchestrator",
         "database_backend": "sqlite" if settings.database_url.startswith("sqlite") else "postgresql",
-        "processor_adapter": "external" if settings.processor_service_url else "builtin_ved_pipeline",
+        "processor_adapter": "external_http" if settings.processor_service_url else "builtin_document_processor",
         "vector_db": "pgvector" if settings.database_url.startswith("postgresql") else "sqlite_hybrid_256d",
-        "ai_adapter": "external" if settings.ai_service_url else "builtin_rule_grounded",
+        "ai_adapter": "external_http" if settings.ai_service_url else "builtin_rule_grounded_engine",
+        "rules_dataset_present": Path(settings.rules_xlsx_path).exists(),
     }

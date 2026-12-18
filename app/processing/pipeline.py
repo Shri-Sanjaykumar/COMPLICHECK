@@ -1,4 +1,4 @@
-"""Ved Amte (Role 6): Unified Document Processing Pipeline (PDF, DOCX, TXT/MD, OCR & Metadata)."""
+"""Unified Document Processing Pipeline (PDF, DOCX, TXT/MD, OCR & Metadata Preservation)."""
 
 from __future__ import annotations
 

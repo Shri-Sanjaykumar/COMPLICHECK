@@ -1,5 +1,5 @@
--- CompliCheck Production PostgreSQL + pgvector Schema Reference (Role 5 Sanjay + Role 7 Kathan)
--- Core relational tables are managed via SQLAlchemy / Alembic (app/models.py).
+-- CompliCheck Production PostgreSQL + pgvector Schema Reference
+-- Core relational tables (18 tables) are managed via SQLAlchemy / Alembic (app/models.py & alembic/versions/).
 
 CREATE EXTENSION IF NOT EXISTS vector;
 

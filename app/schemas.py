@@ -92,6 +92,12 @@ class EvaluateDocumentRequest(BaseModel):
     async_mode: bool = False
 
 
+class OrchestrateDocumentRequest(BaseModel):
+    reprocess: bool = False
+    top_k_rules: int = Field(default=5, ge=1, le=20)
+    domain_filter: Optional[List[str]] = None
+
+
 class EvaluationReviewRequest(BaseModel):
     compliance_status: ComplianceStatusLiteral
     reviewer_notes: Optional[str] = None

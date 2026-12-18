@@ -1,4 +1,4 @@
-"""Seed Khushi Verma's 4-Category / 12-Domain / Document-Type Hierarchy & Sunidhi/Pratiksha's 113 Master Rules."""
+"""Seed 4-Category / 12-Domain / Document-Type Taxonomy Hierarchy & 113 Master Compliance Rules."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from app.models import (
 )
 from app.vectordb.vector_store import index_all_rules
 
-# Khushi's 4 Industry Categories + Subcategories (from Category, Domain and Document Classification Research.docx)
+# 4 Industry Categories + Subcategories
 _INDUSTRY_CATEGORIES = [
     {
         "code": "NBFC",
@@ -69,7 +69,7 @@ _INDUSTRY_CATEGORIES = [
     },
 ]
 
-# Khushi's 12 Document Groups / Domains mapped cleanly to Domain Codes
+# 12 Document Groups / Compliance Domains mapped cleanly to Domain Codes
 _DOMAINS_AND_GROUPS = [
     ("GOV", "Governance & Organisation", "Governance & organisation", "Board/committee charters, org chart, delegation of authority, governance policy, code of conduct.", ["NBFC", "Lending Companies", "BPO / BPM", "Fintech"]),
     ("HR", "Employee & HR", "Employee & HR", "Employee handbook, HR policy, recruitment/onboarding, leave/attendance, POSH, disciplinary & training records.", ["NBFC", "Lending Companies", "BPO / BPM", "Fintech"]),

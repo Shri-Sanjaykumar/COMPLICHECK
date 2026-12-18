@@ -1,36 +1,38 @@
-# CompliCheck Complete Backend Architecture (Roles 1–8 Integrated)
+# CompliCheck Backend API, Orchestrator & Compliance Database
 
-> **Folder:** `C:\Users\Priya\Downloads\complicheck\main\sanjay`  
-> **GitHub:** `https://github.com/Shri-Sanjaykumar/COMPLICHECK.git`  
-> **Status:** Complete end-to-end backend implemented (Sanjay Role 5 + Ved Role 6 Processing + Kathan Role 7 DB & Vector DB + Khushi/Saishree/Sunidhi/Pratiksha Knowledge Base + Pluggable Ayush AI Adapter + Jagadish Handover Docs). **17/17 automated tests passing.**
+> **Architecture Status:** Complete end-to-end backend implemented — FastAPI REST Layer, Central `ComplianceOrchestrator`, Normalized Relational + Vector Database (18 SQLAlchemy/Alembic tables + PostgreSQL `pgvector` support), Document Processing & Segmentation Pipeline, Pluggable AI Classification & Evaluation Engine, Enterprise Security Controls, and Comprehensive Architecture Documentation.
 
 ---
 
-## Architecture Modules
-- **Role 5 — Backend, Security & APIs (`app/api/`, `app/security/`):**
-  - JWT Auth (`PBKDF2-HMAC-SHA256` + `HS256`), RBAC (`org_user`, `reviewer`, `admin`), login brute-force rate limiting, strict tenant/IDOR isolation, magic-byte upload guard, PII redaction, security headers, async background jobs, secure download, reviewer sign-off, and CSV/JSON export.
-- **Role 6 — Document Processing (`app/processing/`):**
-  - Page-preserving PDF/DOCX/TXT/MD extraction, heading-aware paragraph segmentation, deterministic `paragraph_id` generation, encrypted/corrupted PDF error handling, and optional OCR (`pytesseract`/`pdf2image`).
-- **Role 7 — Database & Vector DB (`app/models.py`, `app/vectordb/`, `db/postgres_schema.sql`, `alembic/`):**
-  - Full relational schema + 256-dim semantic vector store (`RuleEmbedding`, `ParagraphEmbedding`) with PostgreSQL `pgvector` support and `/api/v1/kb/*` semantic search APIs.
-- **Roles 1–4 — Taxonomy & Master Rules (`app/integrations/seed_loader.py`):**
-  - Auto-seeds 4 Industry Categories, 12 Compliance Domains, Document Types + Generic options, 36 Regulatory Sources, 113 Master Rules, 257 Evidence Mappings, 452 Applicability Conditions, and 32 Ambiguity Logs.
-- **Role 8 — AI Classification & Evaluation (`app/integrations/ai_adapter.py`):**
-  - Wired to Kathan's `semantic_rule_search()` vector retriever; pluggable to Ayush's external LLM service via `COMPLICHECK_AI_SERVICE_URL`.
+## Core Architecture Modules
+- **API & Security Layer (`app/api/`, `app/security/`):**
+  - JWT Authentication (`PBKDF2-HMAC-SHA256` + `HS256`), RBAC (`org_user`, `reviewer`, `admin`), one-time admin bootstrap, login brute-force rate limiting (`429`), strict cross-tenant IDOR isolation (`403`), magic-byte upload hardening, Indian PII redaction, security headers, immutable `audit_logs`, secure download, reviewer sign-off, and CSV/JSON audit report exports.
+- **Pipeline Orchestrator (`app/orchestrator/pipeline.py`):**
+  - `ComplianceOrchestrator` coordinates synchronous, asynchronous (`BackgroundTasks`), and single-call (`/orchestrate`) execution across ingestion, text extraction, vector indexing, AI classification, hybrid rule retrieval, and paragraph-level compliance evaluation.
+- **Document Processing (`app/processing/`):**
+  - Page-preserving PDF/DOCX/TXT/MD extraction, heading-aware paragraph segmentation, deterministic `paragraph_id` generation (`{document_id}-P{page:03d}-S{section:04d}`), encrypted/corrupted PDF error handling, and optional OCR (`pytesseract`/`pdf2image`).
+- **Database & Vector Store (`app/models.py`, `app/vectordb/`, `alembic/`, `db/postgres_schema.sql`):**
+  - Full 18-table relational schema managed via SQLAlchemy 2.0 + Alembic migrations (`0001_initial_initial_schema.py`), paired with 256-dim hybrid semantic vector embeddings (`RuleEmbedding`, `ParagraphEmbedding`), PostgreSQL `pgvector` DDL, and `/api/v1/kb/*` semantic search APIs.
+- **Taxonomy & Regulatory Knowledge Base (`app/integrations/seed_loader.py`, `data/`):**
+  - Auto-seeds 4 Industry Categories, 12 Compliance Domains, Document Types + `OTHER_ORG_SPECIFIC` / `GENERIC_UPLOAD` options, 36 Regulatory Sources, 113 Master Compliance Rules, 257 Evidence Mappings, 452 Applicability Conditions, and 32 Ambiguity Logs from `data/Master_Compliance_Rules_Dataset_v1.0.xlsx`.
+- **AI Classification & Compliance Evaluation (`app/integrations/ai_adapter.py`):**
+  - Connected to `semantic_rule_search()` vector retrieval with negation-aware compliance heuristics (`COMPLIANT`, `NON_COMPLIANT`, `INSUFFICIENT_EVIDENCE`, `NEEDS_REVIEW`), pluggable to an external LLM HTTP microservice via `COMPLICHECK_AI_SERVICE_URL`.
 
 ## Quick Start & Tests
 ```powershell
-cd C:\Users\Priya\Downloads\complicheck\main\sanjay
 python run.py                         # Swagger UI at http://127.0.0.1:8000/docs
 
 $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD="1"
-python -m pytest -v                   # Runs all 17 tests
+python -m pytest -v                   # Run full test suite
 ```
 
-## Documentation Index
-- [Khushi & Pratiksha Research Summary](docs/KHUSHI_AND_PRATIKSHA_RESEARCH_SUMMARY.md)
-- [Ved (Processing) & Kathan (DB / Vector DB) Modules Guide](docs/VED_AND_KATHAN_MODULES.md)
-- [API Handover for Jagadish (Frontend)](docs/API_HANDOVER_FOR_JAGADISH.md)
-- [Integration Contracts (Ved, Kathan, Ayush)](docs/INTEGRATION_CONTRACTS_VED_KATHAN_AYUSH.md)
+## Architecture & Handover Documentation
+- **Overleaf / LaTeX Source:** [docs/overleaf/CompliCheck_Backend_Architecture.tex](docs/overleaf/CompliCheck_Backend_Architecture.tex)
+- **Architecture Document (PDF):** [docs/CompliCheck_Backend_Architecture.pdf](docs/CompliCheck_Backend_Architecture.pdf)
+- **Architecture Document (Word):** [docs/CompliCheck_Backend_Architecture.docx](docs/CompliCheck_Backend_Architecture.docx)
+- [Backend API Integration Guide](docs/API_HANDOVER_GUIDE.md)
+- [Processing & Vector Database Modules Guide](docs/PROCESSING_AND_VECTORDB_MODULES.md)
+- [Taxonomy & Master Rules Knowledge Base](docs/TAXONOMY_AND_RULES_KNOWLEDGE_BASE.md)
+- [Module Integration Contracts](docs/MODULE_INTEGRATION_CONTRACTS.md)
 - [Security Controls & Setup Guide](docs/SECURITY_AND_SETUP.md)
 - [Postman Collection](docs/CompliCheck_Backend_Postman_Collection.json) | [OpenAPI Schema](docs/openapi.json)

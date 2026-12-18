@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     max_upload_bytes: int = 20 * 1024 * 1024  # 20 MB
 
     rules_xlsx_path: str = str(
-        BASE_DIR.parent / "pratiksha" / "Master_Compliance_Rules_Dataset_v1.0.xlsx"
+        BASE_DIR / "data" / "Master_Compliance_Rules_Dataset_v1.0.xlsx"
     )
     processor_service_url: str = ""
     ai_service_url: str = ""

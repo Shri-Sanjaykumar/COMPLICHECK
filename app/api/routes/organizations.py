@@ -165,7 +165,7 @@ def get_organization_dashboard(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Aggregated counts & recent uploads for Jagadish's Dashboard screen."""
+    """Aggregated compliance counts & recent uploads for the Frontend Dashboard screen."""
     enforce_org_access(db, user=user, target_org_id=org_id, resource_type="OrganizationDashboard", resource_id=org_id)
     org = db.query(Organization).filter_by(org_id=org_id).first()
     if not org:

@@ -1,4 +1,4 @@
-"""Database engine & session lifecycle (SQLite Phase 1 / PostgreSQL Kathan-ready)."""
+"""Database engine & session lifecycle (SQLite development / PostgreSQL + pgvector production)."""
 
 from __future__ import annotations
 

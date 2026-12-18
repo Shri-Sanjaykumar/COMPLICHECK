@@ -9,7 +9,7 @@ def test_complete_structured_and_generic_document_workflow(client):
         "/api/v1/auth/register",
         json={
             "email": "lead_nbfc@apex.in",
-            "full_name": "Sanjay Lead",
+            "full_name": "Compliance Lead",
             "password": "SecurePass#999",
             "role": "org_user",
         },

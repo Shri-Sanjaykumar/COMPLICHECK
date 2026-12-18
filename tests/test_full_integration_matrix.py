@@ -1,5 +1,5 @@
 """Full Integration Matrix Tests: All 4 Industry Categories, Real Multi-Page PDF, Tampered JWT,
-External HTTP Microservice Adapter Mocking (Ved & Ayush), Path Traversal & Soft-Delete Isolation."""
+External HTTP Microservice Adapter Mocking (Processor & AI Services), Path Traversal & Soft-Delete Isolation."""
 
 from __future__ import annotations
 
@@ -145,7 +145,7 @@ def test_soft_deleted_document_hidden_and_external_http_adapters_work(client):
         json={"name": "Ext Adapter Fintech", "industry_category": "Fintech"},
     ).json()["org_id"]
 
-    # Mock external Ved + Ayush HTTP services cleanly
+    # Mock external Processor + AI HTTP services cleanly
     class _MockResp:
         def __init__(self, payload):
             self._p = payload
@@ -156,15 +156,15 @@ def test_soft_deleted_document_hidden_and_external_http_adapters_work(client):
 
     def _fake_post(url, **kwargs):
         if url.endswith("/process"):
-            return _MockResp({"paragraphs": [{"paragraph_id": "EXT-P1", "page_number": 1, "section_index": 1, "text": "Mocked Ved text"}]})
+            return _MockResp({"paragraphs": [{"paragraph_id": "EXT-P1", "page_number": 1, "section_index": 1, "text": "Mocked processor text"}]})
         if url.endswith("/classify"):
             return _MockResp({"suggested_category": "Fintech", "suggested_domains": ["PAY"], "suggested_doc_type": "Payment SOP", "confidence": 0.91, "uncertainty_flag": False})
         if url.endswith("/evaluate"):
-            return _MockResp({"findings": [{"evaluation_id": "EVL-EXT-1", "paragraph_id": "EXT-P1", "page_number": 1, "rule_id": "CR-FIN-PAY-001", "compliance_status": "COMPLIANT", "explanation": "Mocked Ayush finding", "source_reference": "PY-01", "confidence": 0.9, "human_review_required": False}]})
+            return _MockResp({"findings": [{"evaluation_id": "EVL-EXT-1", "paragraph_id": "EXT-P1", "page_number": 1, "rule_id": "CR-FIN-PAY-001", "compliance_status": "COMPLIANT", "explanation": "Mocked AI finding", "source_reference": "PY-01", "confidence": 0.9, "human_review_required": False}]})
         raise AssertionError(f"Unexpected URL: {url}")
 
-    with patch.object(settings, "processor_service_url", "http://mock-ved:8001"), \
-         patch.object(settings, "ai_service_url", "http://mock-ayush:8002"), \
+    with patch.object(settings, "processor_service_url", "http://mock-processor:8001"), \
+         patch.object(settings, "ai_service_url", "http://mock-ai-engine:8002"), \
          patch("httpx.post", side_effect=_fake_post):
         up = client.post(
             "/api/v1/documents/upload",

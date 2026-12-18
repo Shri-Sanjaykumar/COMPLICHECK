@@ -1,9 +1,9 @@
-"""Tests for Kathan Shethia (Role 7): Normalized DB Tables, Full Excel Import & Vector Rule Retrieval."""
+"""Tests for Normalized Database Tables, Master Workbook Import & Vector Rule Retrieval."""
 
 from __future__ import annotations
 
 
-def test_kathan_regulatory_sources_and_ambiguity_log_seeded(client):
+def test_regulatory_sources_and_ambiguity_log_seeded(client):
     src_res = client.get("/api/v1/kb/sources")
     assert src_res.status_code == 200
     assert len(src_res.json()) >= 30
@@ -13,7 +13,7 @@ def test_kathan_regulatory_sources_and_ambiguity_log_seeded(client):
     assert len(amb_res.json()) >= 20
 
 
-def test_kathan_rule_full_traceability_with_applicability_and_evidence(client):
+def test_rule_full_traceability_with_applicability_and_evidence(client):
     res = client.get("/api/v1/kb/rules/CR-NBFC-GOV-002")
     assert res.status_code == 200
     data = res.json()
@@ -22,7 +22,7 @@ def test_kathan_rule_full_traceability_with_applicability_and_evidence(client):
     assert len(data["evidence_mappings"]) >= 1
 
 
-def test_kathan_vector_semantic_rule_search(client):
+def test_vector_semantic_rule_search(client):
     res = client.post(
         "/api/v1/kb/rules/search",
         json={
