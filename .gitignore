@@ -12,12 +12,14 @@ env/
 *.pem
 *.key
 
-# Local Databases & Runtime Uploads
+# Local Databases, Runtime Uploads & Handover Archives
 *.db
 *.db-shm
 *.db-wal
 storage/documents/
 storage/*.db*
+handover/
+*.zip
 
 # IDE / OS
 .vscode/
