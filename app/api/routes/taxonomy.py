@@ -130,6 +130,26 @@ def get_document_type_detail(doc_type_id: str, db: Session = Depends(get_db)):
     }
 
 
+_TAXONOMY_DOMAIN_MAP = {
+    "GOV": ["governance"],
+    "CMP": ["compliance", "audit"],
+    "AUD": ["internal audit", "audit"],
+    "CRD": ["credit", "lending", "recovery", "kyc", "digital lending"],
+    "DLG": ["digital lending"],
+    "CON": ["customer conduct", "fair practices"],
+    "GRV": ["grievance"],
+    "KYC": ["kyc", "aml"],
+    "OUT": ["outsourcing", "vendor", "business continuity"],
+    "ITC": ["cyber", "it"],
+    "FRD": ["fraud"],
+    "PAY": ["payment"],
+    "DPP": ["privacy", "data privacy"],
+    "HR": ["training", "hr", "employee"],
+    "BPO": ["bpo", "outsourcing", "collections"],
+    "REG": ["registration", "regulatory framework"],
+}
+
+
 @router.get("/rules")
 def list_master_rules(
     category: Optional[str] = None,
@@ -138,11 +158,12 @@ def list_master_rules(
     db: Session = Depends(get_db),
 ):
     rules = db.query(ComplianceRule).order_by(ComplianceRule.rule_id).all()
+    dom_terms = _TAXONOMY_DOMAIN_MAP.get(domain.upper(), [domain.lower()]) if domain else []
     filtered = []
     for r in rules:
         if category and category.lower() not in r.industry_category.lower():
             continue
-        if domain and domain.lower() not in r.compliance_domain.lower():
+        if dom_terms and not any(t in r.compliance_domain.lower() for t in dom_terms):
             continue
         filtered.append(
             {

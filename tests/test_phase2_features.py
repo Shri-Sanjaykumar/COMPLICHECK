@@ -122,9 +122,27 @@ def test_secure_download_reviewer_signoff_and_export(client):
     )
     assert bad_rev.status_code == 403
 
-    # Compliance reviewer CAN review and sign off
+    # Admin provisions a Compliance Reviewer (public /register blocks self-assigning reviewer)
+    boot = client.post(
+        "/api/v1/auth/bootstrap-admin",
+        json={
+            "email": "admin_boot@complicheck.in",
+            "full_name": "System Admin",
+            "password": "StrongPassword#2026",
+            "role": "admin",
+        },
+    )
+    if boot.status_code == 201:
+        admin_tok = boot.json()["access_token"]
+    else:
+        admin_tok = client.post(
+            "/api/v1/auth/login",
+            json={"email": "admin_boot@complicheck.in", "password": "StrongPassword#2026"},
+        ).json()["access_token"]
+
     reg_rev = client.post(
-        "/api/v1/auth/register",
+        "/api/v1/auth/users",
+        headers={"Authorization": f"Bearer {admin_tok}"},
         json={
             "email": "sme_reviewer@complicheck.in",
             "full_name": "Compliance Reviewer",
@@ -132,6 +150,7 @@ def test_secure_download_reviewer_signoff_and_export(client):
             "role": "reviewer",
         },
     )
+    assert reg_rev.status_code == 201, reg_rev.text
     rev_headers = {"Authorization": f"Bearer {reg_rev.json()['access_token']}"}
     ok_rev = client.patch(
         f"/api/v1/documents/{doc_id}/evaluations/{eval_id}/review",

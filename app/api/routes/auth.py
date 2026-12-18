@@ -1,4 +1,4 @@
-"""Authentication endpoints: register, login, current user."""
+"""Authentication endpoints: register (org_user only), admin-managed user creation, login, current user."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from app.security.auth import (
     create_access_token,
     get_current_user,
     hash_password,
+    require_roles,
     verify_password,
 )
 from app.security.rate_limit import (
@@ -27,8 +28,12 @@ from app.security.tenant import write_audit_log
 router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
 
 
-@router.post("/register", response_model=TokenResponse, status_code=201)
-def register_user(payload: UserRegisterRequest, db: Session = Depends(get_db)):
+def _create_user_record(
+    db: Session,
+    *,
+    payload: UserRegisterRequest,
+    actor: User | None = None,
+) -> TokenResponse:
     email = payload.email.strip().lower()
     if db.query(User).filter_by(email=email).first():
         raise HTTPException(status_code=409, detail="Email is already registered")
@@ -52,9 +57,9 @@ def register_user(payload: UserRegisterRequest, db: Session = Depends(get_db)):
         action="USER_REGISTERED",
         resource_type="User",
         resource_id=user.user_id,
-        user=user,
+        user=actor or user,
         organization_id=payload.organization_id,
-        details={"role": payload.role},
+        details={"role": payload.role, "created_by_admin": actor is not None},
     )
     db.commit()
     db.refresh(user)
@@ -71,6 +76,50 @@ def register_user(payload: UserRegisterRequest, db: Session = Depends(get_db)):
             "organization_id": user.organization_id,
         },
     )
+
+
+@router.post("/register", response_model=TokenResponse, status_code=201)
+def register_user(payload: UserRegisterRequest, db: Session = Depends(get_db)):
+    """Public self-registration: strictly limited to unbound org_user accounts."""
+    if payload.role != "org_user":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Self-registration only permits role='org_user'. Admin/reviewer accounts must be provisioned by an admin.",
+        )
+    if payload.organization_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Self-registration cannot attach directly to an existing organization_id.",
+        )
+    return _create_user_record(db, payload=payload)
+
+
+@router.post("/bootstrap-admin", response_model=TokenResponse, status_code=201)
+def bootstrap_first_admin(payload: UserRegisterRequest, db: Session = Depends(get_db)):
+    """One-time bootstrap for the very first admin account when zero admins exist in the database."""
+    if db.query(User).filter_by(role="admin").count() > 0:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin bootstrap disabled: an admin account already exists.",
+        )
+    admin_payload = UserRegisterRequest(
+        email=payload.email,
+        full_name=payload.full_name,
+        password=payload.password,
+        role="admin",
+        organization_id=None,
+    )
+    return _create_user_record(db, payload=admin_payload)
+
+
+@router.post("/users", response_model=TokenResponse, status_code=201)
+def admin_create_user(
+    payload: UserRegisterRequest,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    """Admin-only user provisioning (create reviewer, admin, or org-bound users)."""
+    return _create_user_record(db, payload=payload, actor=admin)
 
 
 @router.post("/login", response_model=TokenResponse)

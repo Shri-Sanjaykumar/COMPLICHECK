@@ -49,7 +49,7 @@
           }
         },
         {
-          "name": "Register User",
+          "name": "Register User (org_user only)",
           "request": {
             "method": "POST",
             "header": [
@@ -78,6 +78,72 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"jagadish.test@apex.in\",\n  \"full_name\": \"Jagadish Frontend\",\n  \"password\": \"StrongPassword#2026\",\n  \"role\": \"org_user\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Bootstrap First Admin (One-Time)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/bootstrap-admin",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "bootstrap-admin"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@complicheck.in\",\n  \"full_name\": \"Platform Admin\",\n  \"password\": \"StrongPassword#2026\",\n  \"role\": \"admin\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Admin Provision User/Reviewer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/users",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "users"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"reviewer@complicheck.in\",\n  \"full_name\": \"Compliance Reviewer\",\n  \"password\": \"StrongPassword#2026\",\n  \"role\": \"reviewer\"\n}"
             }
           }
         },

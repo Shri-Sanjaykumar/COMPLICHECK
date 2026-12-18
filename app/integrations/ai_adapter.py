@@ -15,7 +15,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models import ComplianceRule, Document, DocumentParagraph
+from app.models import ComplianceRule, Document, DocumentParagraph, DocumentType
 from app.vectordb.vector_store import semantic_rule_search
 
 
@@ -34,8 +34,20 @@ _DOMAIN_KEYWORDS: Dict[str, List[str]] = {
 }
 
 _BREACH_CUES = [
-    re.compile(r"(?i)\b(?:without\s+(?:explicit\s+)?consent|no\s+kfs|skip\s+kfs|pool\s+account|lsp\s+escrow|after\s+7\s*pm|till\s+9\s*pm|without\s+police\s+verification|no\s+grievance\s+officer|benami|auto[\-\s]increase|increased\s+automatically)\b"),
+    re.compile(r"(?i)\b(?:without\s+(?:explicit\s+)?consent|skip\s+(?:the\s+)?kfs|calls?\s+(?:till|until|after)\s+(?:9\s*pm|10\s*pm)|at\s+2[0-3]:\d{2}|without\s+police\s+verification|no\s+separate\s+grievance\s+officer|benami\s+account|auto[\-\s]increase|increased\s+automatically)\b"),
+    re.compile(r"(?i)\b(?:repay\s+(?:to|into)\s+(?:our|the)?\s*(?:lsp|collection|pool|escrow)\s+account|upi\s+to\s+our\s+collection\s+account)\b"),
+    re.compile(r"(?i)\b(?:no\s+kfs\s+(?:needed|required|provided)|kfs\s+will\s+be\s+sent\s+later|cooling[\-\s]off.*(?:refused|not\s+available|denied))\b"),
 ]
+
+
+def _text_has_unnegated_breach(text: str) -> bool:
+    for pat in _BREACH_CUES:
+        for m in pat.finditer(text):
+            prefix = text[max(0, m.start() - 25) : m.start()].lower()
+            if any(neg in prefix for neg in ("no ", "not ", "never ", "prohibit", "forbid")):
+                continue
+            return True
+    return False
 
 
 def suggest_document_classification(
@@ -46,20 +58,23 @@ def suggest_document_classification(
     """Part 1 Contract: Classify generic or untagged uploads without asserting legal applicability."""
     sample_text = "\n".join(p.redacted_text for p in paragraphs[:10])
     if settings.ai_service_url:
-        resp = httpx.post(
-            settings.ai_service_url.rstrip("/") + "/classify",
-            json={
-                "document_id": document.document_id,
-                "filename": document.original_filename,
-                "title": document.title,
-                "custom_description": document.custom_description,
-                "industry_category": document.industry_category,
-                "text": sample_text[:12000],
-            },
-            timeout=30.0,
-        )
-        resp.raise_for_status()
-        return resp.json()
+        try:
+            resp = httpx.post(
+                settings.ai_service_url.rstrip("/") + "/classify",
+                json={
+                    "document_id": document.document_id,
+                    "filename": document.original_filename,
+                    "title": document.title,
+                    "custom_description": document.custom_description,
+                    "industry_category": document.industry_category,
+                    "text": sample_text[:12000],
+                },
+                timeout=30.0,
+            )
+            resp.raise_for_status()
+            return resp.json()
+        except httpx.HTTPError as exc:
+            raise RuntimeError(f"External AI classification service error: {exc}") from exc
 
     blob = f"{document.title} {document.custom_description or ''} {sample_text}".lower()
     scores: List[Tuple[str, int]] = []
@@ -128,27 +143,35 @@ def evaluate_document_paragraphs(
 ) -> List[Dict[str, Any]]:
     """Part 2 & Part 3 Contract: Retrieve rules and emit traceable paragraph-level JSON findings."""
     if settings.ai_service_url:
-        resp = httpx.post(
-            settings.ai_service_url.rstrip("/") + "/evaluate",
-            json={
-                "document_id": document.document_id,
-                "organization_id": document.organization_id,
-                "industry_category": document.industry_category,
-                "domains": domain_codes,
-                "top_k_rules": top_k_rules,
-                "paragraphs": [
-                    {
-                        "paragraph_id": p.paragraph_id,
-                        "page_number": p.page_number,
-                        "text": p.redacted_text,
-                    }
-                    for p in paragraphs
-                ],
-            },
-            timeout=60.0,
-        )
-        resp.raise_for_status()
-        return resp.json().get("findings", [])
+        try:
+            resp = httpx.post(
+                settings.ai_service_url.rstrip("/") + "/evaluate",
+                json={
+                    "document_id": document.document_id,
+                    "organization_id": document.organization_id,
+                    "industry_category": document.industry_category,
+                    "domains": domain_codes,
+                    "top_k_rules": top_k_rules,
+                    "paragraphs": [
+                        {
+                            "paragraph_id": p.paragraph_id,
+                            "page_number": p.page_number,
+                            "text": p.redacted_text,
+                        }
+                        for p in paragraphs
+                    ],
+                },
+                timeout=60.0,
+            )
+            resp.raise_for_status()
+            return resp.json().get("findings", [])
+        except httpx.HTTPError as exc:
+            raise RuntimeError(f"External AI evaluation service error: {exc}") from exc
+
+    resolved_doc_type_name: Optional[str] = None
+    if document.document_type_id:
+        dt = db.query(DocumentType).filter_by(doc_type_id=document.document_type_id).first()
+        resolved_doc_type_name = dt.name if dt else document.title
 
     findings: List[Dict[str, Any]] = []
     for p in paragraphs:
@@ -157,7 +180,7 @@ def evaluate_document_paragraphs(
             industry_category=document.industry_category,
             domain_codes=domain_codes,
             paragraph_text=p.redacted_text,
-            document_type_name=document.document_type_id,
+            document_type_name=resolved_doc_type_name,
             top_k=top_k_rules,
         )
         if not matches:
@@ -180,7 +203,7 @@ def evaluate_document_paragraphs(
             )
             continue
 
-        has_breach = any(pat.search(p.redacted_text) for pat in _BREACH_CUES)
+        has_breach = _text_has_unnegated_breach(p.redacted_text)
         for m in matches[:3]:
             rule = m["rule_obj"]
             if has_breach:

@@ -61,7 +61,7 @@ export function authHeaders(token: string) {
     "role": "org_user"
   }
   ```
-  *(Note: `password` min length is 8 chars. `role` can be `"org_user"`, `"reviewer"`, or `"admin"`.)*
+  *(Note: `password` min length is 8 chars. Public self-registration strictly assigns `role: "org_user"` and `organization_id: null`; passing `"admin"`/`"reviewer"` or an existing `organization_id` returns `403 Forbidden`.)*
 - **Response (`201 Created`):**
   ```json
   {
@@ -91,6 +91,10 @@ export function authHeaders(token: string) {
 
 ### 1C. Current Authenticated User
 - **Endpoint:** `GET /api/v1/auth/me` *(Header: `Authorization: Bearer <token>`)*
+
+### 1D. Admin Bootstrap & Privileged User Provisioning
+- **One-Time First Admin Bootstrap:** `POST /api/v1/auth/bootstrap-admin` *(only succeeds when zero `admin` users exist; returns `403` once an admin exists)*.
+- **Admin User Provisioning (`admin` role required):** `POST /api/v1/auth/users` *(allows an existing admin to create `"reviewer"`, `"admin"`, or pre-bound `"org_user"` accounts with `organization_id` assigned)*.
 
 ---
 
@@ -385,7 +389,7 @@ const res = await fetch(`${API_BASE}/api/v1/documents/upload`, {
   ```
   *(Set `"async_mode": true` for large documents to queue evaluation in the background and poll `/status` until `evaluation_status == "COMPLETED"`.)*
 
-### 9C. Human Reviewer Sign-Off & Report Export
+### 9C. Human Reviewer Sign-Off, Reprocess & Report Export
 - **Reviewer Sign-Off (`reviewer` / `admin` roles only):** `PATCH /api/v1/documents/{document_id}/evaluations/{evaluation_id}/review`
   ```json
   {
@@ -394,6 +398,8 @@ const res = await fetch(`${API_BASE}/api/v1/documents/upload`, {
     "human_review_required": false
   }
   ```
+- **Re-Extract Paragraphs (Ved Module):** `POST /api/v1/documents/{document_id}/reprocess`
+- **Knowledge Base & Vector Search (Kathan Module):** `GET /api/v1/kb/sources`, `POST /api/v1/kb/rules/search`, `GET /api/v1/kb/rules/{rule_id}`, `GET /api/v1/kb/ambiguities`, `POST /api/v1/kb/reindex` (`admin` only)
 - **Download Audit Report (CSV or JSON):** `GET /api/v1/documents/{document_id}/evaluation/export?format=csv` (or `format=json`)
 
 ### 9B. Fetch Paragraph-Level Results Dashboard
@@ -448,3 +454,4 @@ const res = await fetch(`${API_BASE}/api/v1/documents/upload`, {
 | `409` | Duplicate email or duplicate organization slug |
 | `413` | File exceeds 20 MB upload limit |
 | `429` | Too many failed login attempts (rate limited) |
+| `502` | External AI / Document Processing adapter failure |

@@ -13,6 +13,7 @@
 5. **PII Redaction (`app/security/pii_redactor.py`):** Masks Indian Aadhaar, PAN, IFSC, phone numbers, and emails in `redacted_text` before forwarding paragraphs to AI services.
 6. **HTTP Security Headers (`app/security/headers.py`) & CORS:** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and strict origin allowlist for Jagadish's frontend.
 7. **Immutable Audit Trail (`audit_logs`):** Logs user registrations, logins/failures, org creation, uploads, tag edits, classification confirmations, evaluations, deletes, and cross-tenant access denials.
+8. **Privilege-Escalation & Tenant-Join Hardening (`app/api/routes/auth.py`, `organizations.py`):** Public `POST /api/v1/auth/register` enforces `role="org_user"` and `organization_id=None` (`403` otherwise); elevated roles (`reviewer`, `admin`) require one-time `POST /api/v1/auth/bootstrap-admin` (when 0 admins exist) or admin-authenticated `POST /api/v1/auth/users`. Bound `org_user` accounts are restricted to their assigned organization.
 
 ## Production Checklist Before Deployment
 - Generate a strong random `COMPLICHECK_JWT_SECRET` (at least 32 bytes) in `.env` — never use the default development secret.

@@ -44,6 +44,12 @@ def register_organization(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if user.role == "org_user" and user.organization_id:
+        raise HTTPException(
+            status_code=403,
+            detail="This user is already bound to an organization. Only an admin can register additional organizations.",
+        )
+
     slug = payload.slug or _to_slug(payload.name)
     if db.query(Organization).filter_by(slug=slug).first():
         raise HTTPException(status_code=409, detail=f"Organization slug '{slug}' already exists")

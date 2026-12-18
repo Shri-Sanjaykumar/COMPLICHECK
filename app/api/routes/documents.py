@@ -122,11 +122,16 @@ def _process_and_classify_core(
             )
             db.add(p_obj)
             para_objs.append(p_obj)
-        db.flush()
-        index_document_paragraphs(db, doc.document_id)
-        doc.processing_status = "COMPLETED"
-        doc.processing_error = None
-        doc.section_count = len(para_objs)
+        if not para_objs:
+            doc.processing_status = "FAILED"
+            doc.processing_error = "No readable text or paragraphs found in uploaded document."
+            doc.section_count = 0
+        else:
+            db.flush()
+            index_document_paragraphs(db, doc.document_id)
+            doc.processing_status = "COMPLETED"
+            doc.processing_error = None
+            doc.section_count = len(para_objs)
     except Exception as exc:
         doc.processing_status = "FAILED"
         doc.processing_error = str(exc)
@@ -475,10 +480,13 @@ def classify_document_endpoint(
     if doc.processing_status != "COMPLETED" or not doc.paragraphs:
         raise HTTPException(status_code=400, detail="Document text extraction must complete before AI classification.")
 
-    suggestion = suggest_document_classification(
-        document=doc,
-        paragraphs=sorted(doc.paragraphs, key=lambda x: x.section_index),
-    )
+    try:
+        suggestion = suggest_document_classification(
+            document=doc,
+            paragraphs=sorted(doc.paragraphs, key=lambda x: x.section_index),
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
     doc.ai_suggested_category = suggestion.get("suggested_category")
     sugg_doms = suggestion.get("suggested_domains", [])
     doc.ai_suggested_domains_json = json.dumps(sugg_doms)
