@@ -211,11 +211,31 @@ class DocumentParagraph(Base):
     organization_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     page_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     section_index: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    heading_context: Mapped[Optional[str]] = mapped_column(String(256), default="General")
     text: Mapped[str] = mapped_column(Text, nullable=False)
     redacted_text: Mapped[str] = mapped_column(Text, nullable=False)
     char_count: Mapped[int] = mapped_column(Integer, default=0)
+    word_count: Mapped[int] = mapped_column(Integer, default=0)
+    is_ocr: Mapped[bool] = mapped_column(Boolean, default=False)
 
     document: Mapped["Document"] = relationship(back_populates="paragraphs")
+
+
+class RegulatorySource(Base):
+    """Kathan DB: Official Regulatory Source Register (36 sources from Saishree / Sunidhi)."""
+    __tablename__ = "regulatory_sources"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    regulatory_source_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    regulatory_authority: Mapped[str] = mapped_column(String(256), nullable=False)
+    official_title: Mapped[str] = mapped_column(String(512), nullable=False)
+    reference_no: Mapped[Optional[str]] = mapped_column(String(256))
+    issue_date: Mapped[Optional[str]] = mapped_column(String(128))
+    updated_as_on: Mapped[Optional[str]] = mapped_column(String(128))
+    effective_commencement: Mapped[Optional[str]] = mapped_column(String(256))
+    official_source_url: Mapped[Optional[str]] = mapped_column(String(1024))
+    current_status: Mapped[Optional[str]] = mapped_column(String(256))
+    research_verification_status: Mapped[Optional[str]] = mapped_column(String(256))
 
 
 class ComplianceRule(Base):
@@ -240,6 +260,86 @@ class ComplianceRule(Base):
     research_verification_status: Mapped[Optional[str]] = mapped_column(String(256))
     assessment_limitation: Mapped[Optional[str]] = mapped_column(Text)
     human_review_status: Mapped[Optional[str]] = mapped_column(String(128))
+
+
+class RuleEvidenceMapping(Base):
+    """Kathan DB: Rule x Document Type evidence mapping (257 mappings)."""
+    __tablename__ = "rule_evidence_mappings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    rule_id: Mapped[str] = mapped_column(
+        ForeignKey("compliance_rules.rule_id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    compliance_domain: Mapped[str] = mapped_column(String(256), nullable=False)
+    document_type_name: Mapped[str] = mapped_column(String(256), nullable=False, index=True)
+    document_catalogue_group: Mapped[Optional[str]] = mapped_column(String(256))
+    catalogue_status: Mapped[Optional[str]] = mapped_column(String(128))
+    expected_evidence: Mapped[Optional[str]] = mapped_column(Text)
+    evaluation_type: Mapped[Optional[str]] = mapped_column(String(64))
+    evidence_nature: Mapped[Optional[str]] = mapped_column(String(128))
+
+
+class RuleApplicabilityCondition(Base):
+    """Kathan DB: Rule x Industry Category applicability register (452 conditions)."""
+    __tablename__ = "rule_applicability_conditions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    rule_id: Mapped[str] = mapped_column(
+        ForeignKey("compliance_rules.rule_id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    industry_category: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    applicability_status: Mapped[str] = mapped_column(String(128), nullable=False)
+    how_it_applies: Mapped[Optional[str]] = mapped_column(Text)
+    conditions_thresholds: Mapped[Optional[str]] = mapped_column(Text)
+    source_basis_clause: Mapped[Optional[str]] = mapped_column(Text)
+    regulatory_source_id: Mapped[Optional[str]] = mapped_column(String(64))
+
+
+class RuleAmbiguityLog(Base):
+    """Kathan DB: Ambiguity & Review Log from Sunidhi / Pratiksha."""
+    __tablename__ = "rule_ambiguity_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    log_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    rule_or_source: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    issue_type: Mapped[Optional[str]] = mapped_column(String(128))
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    impact_on_dataset: Mapped[Optional[str]] = mapped_column(Text)
+    clarification_needed: Mapped[Optional[str]] = mapped_column(Text)
+    owner: Mapped[Optional[str]] = mapped_column(String(128))
+    status: Mapped[Optional[str]] = mapped_column(String(64))
+    date_raised: Mapped[Optional[str]] = mapped_column(String(64))
+
+
+class RuleEmbedding(Base):
+    """Kathan Vector DB: Stored dense semantic embedding per ComplianceRule."""
+    __tablename__ = "rule_embeddings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    rule_id: Mapped[str] = mapped_column(
+        ForeignKey("compliance_rules.rule_id", ondelete="CASCADE"), unique=True, nullable=False, index=True
+    )
+    embedding_model: Mapped[str] = mapped_column(String(128), default="complicheck-hybrid-256")
+    dimension: Mapped[int] = mapped_column(Integer, default=256)
+    vector_json: Mapped[str] = mapped_column(Text, nullable=False)
+    indexed_text: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ParagraphEmbedding(Base):
+    """Kathan Vector DB: Stored dense semantic embedding per DocumentParagraph (tenant-scoped)."""
+    __tablename__ = "paragraph_embeddings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    paragraph_id: Mapped[str] = mapped_column(
+        ForeignKey("document_paragraphs.paragraph_id", ondelete="CASCADE"), unique=True, nullable=False, index=True
+    )
+    document_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    organization_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    embedding_model: Mapped[str] = mapped_column(String(128), default="complicheck-hybrid-256")
+    dimension: Mapped[int] = mapped_column(Integer, default=256)
+    vector_json: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
 class EvaluationResult(Base):

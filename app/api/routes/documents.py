@@ -39,6 +39,7 @@ from app.schemas import (
 from app.security.auth import get_current_user, require_roles
 from app.security.tenant import enforce_org_access, write_audit_log
 from app.security.upload_guard import validate_and_store_upload
+from app.vectordb.vector_store import index_document_paragraphs
 
 router = APIRouter(prefix="/api/v1/documents", tags=["Documents & Evaluation"])
 
@@ -112,12 +113,17 @@ def _process_and_classify_core(
                 organization_id=doc.organization_id,
                 page_number=item["page_number"],
                 section_index=item["section_index"],
+                heading_context=item.get("heading_context", "General"),
                 text=item["text"],
                 redacted_text=item.get("redacted_text", item["text"]),
                 char_count=item.get("char_count", len(item["text"])),
+                word_count=item.get("word_count", len(item["text"].split())),
+                is_ocr=bool(item.get("is_ocr", False)),
             )
             db.add(p_obj)
             para_objs.append(p_obj)
+        db.flush()
+        index_document_paragraphs(db, doc.document_id)
         doc.processing_status = "COMPLETED"
         doc.processing_error = None
         doc.section_count = len(para_objs)
@@ -367,12 +373,54 @@ def get_document_detail(
             "paragraph_id": p.paragraph_id,
             "page_number": p.page_number,
             "section_index": p.section_index,
+            "heading_context": p.heading_context,
             "char_count": p.char_count,
+            "word_count": p.word_count,
+            "is_ocr": p.is_ocr,
             "text": p.text,
         }
         for p in sorted(doc.paragraphs, key=lambda x: x.section_index)
     ]
     return payload
+
+
+@router.post("/{document_id}/reprocess")
+def reprocess_document(
+    document_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Re-run Ved's paragraph extraction + Kathan's paragraph vector indexing."""
+    doc = db.query(Document).filter_by(document_id=document_id, is_deleted=False).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    enforce_org_access(db, user=user, target_org_id=doc.organization_id, resource_type="DocumentReprocess", resource_id=document_id)
+
+    stored_path = Path(doc.stored_path)
+    if not stored_path.exists():
+        raise HTTPException(status_code=404, detail="Original uploaded file missing from storage")
+
+    parsed_domains = [t.domain_code for t in doc.domain_tags]
+    _process_and_classify_core(
+        db,
+        doc=doc,
+        stored_path=stored_path,
+        extension=stored_path.suffix.lower(),
+        mode=doc.upload_mode,
+        parsed_domains=parsed_domains,
+    )
+    write_audit_log(
+        db,
+        action="DOCUMENT_REPROCESSED",
+        resource_type="Document",
+        resource_id=document_id,
+        user=user,
+        organization_id=doc.organization_id,
+        details={"processing_status": doc.processing_status, "section_count": doc.section_count},
+    )
+    db.commit()
+    db.refresh(doc)
+    return _serialize_doc(doc)
 
 
 @router.patch("/{document_id}/tags")

@@ -385,6 +385,146 @@
       ]
     },
     {
+      "name": "Knowledge Base & Vector Search (Kathan)",
+      "item": [
+        {
+          "name": "Vector Semantic Rule Search",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/kb/rules/search",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "kb",
+                "rules",
+                "search"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query_text\": \"Cyber incident reporting to CERT-In within 6 hours and SIEM logs\",\n  \"industry_category\": \"NBFC\",\n  \"domain_codes\": [\n    \"ITC\"\n  ],\n  \"top_k\": 5\n}"
+            }
+          }
+        },
+        {
+          "name": "List Regulatory Sources (36)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/kb/sources",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "kb",
+                "sources"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Full Rule Traceability",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/kb/rules/CR-NBFC-GOV-002",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "kb",
+                "rules",
+                "CR-NBFC-GOV-002"
+              ]
+            }
+          }
+        },
+        {
+          "name": "List Ambiguity & Review Log",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/kb/ambiguities",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "kb",
+                "ambiguities"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Reindex Vector Database (Admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/kb/reindex",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "kb",
+                "reindex"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "5-9. Documents, Classification, Status & Evaluation",
       "item": [
         {
@@ -751,6 +891,32 @@
                   "key": "format",
                   "value": "csv"
                 }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Reprocess Document Paragraphs (Ved)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/documents/{{document_id}}/reprocess",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents",
+                "{{document_id}}",
+                "reprocess"
               ]
             }
           }

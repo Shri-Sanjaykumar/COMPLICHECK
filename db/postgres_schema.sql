@@ -1,10 +1,17 @@
--- CompliCheck Production PostgreSQL + pgvector Schema Reference (Role 5 + Role 7 Kathan)
--- Vector embedding columns support semantic rule retrieval across paragraphs and rules.
+-- CompliCheck Production PostgreSQL + pgvector Schema Reference (Role 5 Sanjay + Role 7 Kathan)
+-- Core relational tables are managed via SQLAlchemy / Alembic (app/models.py).
 
 CREATE EXTENSION IF NOT EXISTS vector;
 
--- Note: Core relational tables are managed via SQLAlchemy / Alembic (app/models.py).
--- When Kathan activates pgvector semantic search, add VECTOR(1536) columns/indexes:
--- ALTER TABLE document_paragraphs ADD COLUMN IF NOT EXISTS embedding VECTOR(1536);
--- ALTER TABLE compliance_rules ADD COLUMN IF NOT EXISTS embedding VECTOR(1536);
--- CREATE INDEX IF NOT EXISTS ix_rules_embedding ON compliance_rules USING ivfflat (embedding vector_cosine_ops) WITH (lists = 20);
+-- Vector columns for pgvector cosine similarity (<=>) when running on PostgreSQL 16+
+ALTER TABLE IF EXISTS rule_embeddings
+    ADD COLUMN IF NOT EXISTS embedding VECTOR(256);
+
+ALTER TABLE IF EXISTS paragraph_embeddings
+    ADD COLUMN IF NOT EXISTS embedding VECTOR(256);
+
+CREATE INDEX IF NOT EXISTS ix_rule_embeddings_vec
+    ON rule_embeddings USING ivfflat (embedding vector_cosine_ops) WITH (lists = 20);
+
+CREATE INDEX IF NOT EXISTS ix_paragraph_embeddings_vec
+    ON paragraph_embeddings USING ivfflat (embedding vector_cosine_ops) WITH (lists = 20);

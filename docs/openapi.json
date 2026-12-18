@@ -814,6 +814,52 @@
         }
       }
     },
+    "/api/v1/documents/{document_id}/reprocess": {
+      "post": {
+        "tags": [
+          "Documents & Evaluation"
+        ],
+        "summary": "Reprocess Document",
+        "description": "Re-run Ved's paragraph extraction + Kathan's paragraph vector indexing.",
+        "operationId": "reprocess_document_api_v1_documents__document_id__reprocess_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Document Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/documents/{document_id}/tags": {
       "patch": {
         "tags": [
@@ -1301,6 +1347,176 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/kb/rules/search": {
+      "post": {
+        "tags": [
+          "Knowledge Base & Vector Search"
+        ],
+        "summary": "Search Rules Vector",
+        "description": "Semantic + metadata hybrid vector search returning traceable rules for Ayush / UI.",
+        "operationId": "search_rules_vector_api_v1_kb_rules_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VectorRuleSearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/kb/sources": {
+      "get": {
+        "tags": [
+          "Knowledge Base & Vector Search"
+        ],
+        "summary": "List Regulatory Sources",
+        "operationId": "list_regulatory_sources_api_v1_kb_sources_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/kb/rules/{rule_id}": {
+      "get": {
+        "tags": [
+          "Knowledge Base & Vector Search"
+        ],
+        "summary": "Get Rule Full Traceability",
+        "operationId": "get_rule_full_traceability_api_v1_kb_rules__rule_id__get",
+        "parameters": [
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rule Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/kb/ambiguities": {
+      "get": {
+        "tags": [
+          "Knowledge Base & Vector Search"
+        ],
+        "summary": "List Ambiguity Log",
+        "operationId": "list_ambiguity_log_api_v1_kb_ambiguities_get",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/kb/reindex": {
+      "post": {
+        "tags": [
+          "Knowledge Base & Vector Search"
+        ],
+        "summary": "Reindex Vector Database",
+        "operationId": "reindex_vector_database_api_v1_kb_reindex_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/v1/audit-logs": {
@@ -2215,6 +2431,64 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VectorRuleSearchRequest": {
+        "properties": {
+          "query_text": {
+            "type": "string",
+            "maxLength": 8000,
+            "minLength": 3,
+            "title": "Query Text"
+          },
+          "industry_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Category"
+          },
+          "domain_codes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Codes"
+          },
+          "document_type_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Type Name"
+          },
+          "top_k": {
+            "type": "integer",
+            "maximum": 25.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "default": 5
+          }
+        },
+        "type": "object",
+        "required": [
+          "query_text"
+        ],
+        "title": "VectorRuleSearchRequest"
       }
     },
     "securitySchemes": {

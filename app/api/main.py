@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import audit, auth, documents, organizations, taxonomy
+from app.api.routes import audit, auth, documents, knowledge_base, organizations, taxonomy
 from app.config import settings
 from app.database import init_db, session_scope
 from app.integrations.seed_loader import seed_taxonomy_and_rules
@@ -46,6 +46,7 @@ app.include_router(auth.router)
 app.include_router(organizations.router)
 app.include_router(taxonomy.router)
 app.include_router(documents.router)
+app.include_router(knowledge_base.router)
 app.include_router(audit.router)
 
 
@@ -56,6 +57,7 @@ def healthcheck():
         "service": settings.app_name,
         "version": settings.app_version,
         "database_backend": "sqlite" if settings.database_url.startswith("sqlite") else "postgresql",
-        "processor_adapter": "external" if settings.processor_service_url else "builtin_local",
+        "processor_adapter": "external" if settings.processor_service_url else "builtin_ved_pipeline",
+        "vector_db": "pgvector" if settings.database_url.startswith("postgresql") else "sqlite_hybrid_256d",
         "ai_adapter": "external" if settings.ai_service_url else "builtin_rule_grounded",
     }

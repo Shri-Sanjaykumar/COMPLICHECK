@@ -17,7 +17,12 @@ from app.models import (
     DocumentGroup,
     DocumentType,
     IndustryCategory,
+    RegulatorySource,
+    RuleAmbiguityLog,
+    RuleApplicabilityCondition,
+    RuleEvidenceMapping,
 )
+from app.vectordb.vector_store import index_all_rules
 
 # Khushi's 4 Industry Categories + Subcategories (from Category, Domain and Document Classification Research.docx)
 _INDUSTRY_CATEGORIES = [
@@ -115,7 +120,18 @@ def _slug_id(prefix: str, text: str) -> str:
 
 def seed_taxonomy_and_rules(db: Session) -> Dict[str, int]:
     """Idempotently seed categories, 12 domains, document types, and 113 Master Compliance Rules."""
-    stats = {"categories": 0, "domains": 0, "groups": 0, "doc_types": 0, "rules": 0}
+    stats = {
+        "categories": 0,
+        "domains": 0,
+        "groups": 0,
+        "doc_types": 0,
+        "sources": 0,
+        "rules": 0,
+        "evidence_mappings": 0,
+        "applicability_conditions": 0,
+        "ambiguity_logs": 0,
+        "rules_indexed": 0,
+    }
 
     for cat in _INDUSTRY_CATEGORIES:
         if not db.query(IndustryCategory).filter_by(code=cat["code"]).first():
@@ -178,6 +194,31 @@ def seed_taxonomy_and_rules(db: Session) -> Dict[str, int]:
     if xlsx_path.exists():
         wb = openpyxl.load_workbook(xlsx_path, data_only=True, read_only=True)
 
+        if "Regulatory Source Register" in wb.sheetnames:
+            ws_src = wb["Regulatory Source Register"]
+            rows_src = [r for r in ws_src.iter_rows(values_only=True) if any(v is not None for v in r)]
+            h_src = [str(h).strip() if h is not None else "" for h in rows_src[0]]
+            for r in rows_src[1:]:
+                d = {h_src[i]: (str(r[i]).strip() if i < len(r) and r[i] is not None else "") for i in range(len(h_src))}
+                sid = d.get("Regulatory Source ID", "")
+                if not sid or db.query(RegulatorySource).filter_by(regulatory_source_id=sid).first():
+                    continue
+                db.add(
+                    RegulatorySource(
+                        regulatory_source_id=sid,
+                        regulatory_authority=d.get("Regulatory Authority", ""),
+                        official_title=d.get("Official Title", ""),
+                        reference_no=d.get("Reference No.", ""),
+                        issue_date=d.get("Issue Date", ""),
+                        updated_as_on=d.get("Updated As On", ""),
+                        effective_commencement=d.get("Effective / Commencement", ""),
+                        official_source_url=d.get("Official Source URL", ""),
+                        current_status=d.get("Current Status", ""),
+                        research_verification_status=d.get("Research Verification Status", ""),
+                    )
+                )
+                stats["sources"] += 1
+
         if "Master Compliance Rules" in wb.sheetnames:
             ws = wb["Master Compliance Rules"]
             rows = [r for r in ws.iter_rows(values_only=True) if any(v is not None for v in r)]
@@ -238,7 +279,88 @@ def seed_taxonomy_and_rules(db: Session) -> Dict[str, int]:
                     )
                 )
                 stats["doc_types"] += 1
+                if db.query(ComplianceRule).filter_by(rule_id=str(r[0]).strip()).first():
+                    db.add(
+                        RuleEvidenceMapping(
+                            rule_id=str(r[0]).strip(),
+                            compliance_domain=str(r[1]).strip() if len(r) > 1 and r[1] else "",
+                            document_type_name=doc_name,
+                            document_catalogue_group=grp_name,
+                            catalogue_status=cat_status,
+                            expected_evidence=str(r[5]).strip() if len(r) > 5 and r[5] else "",
+                            evaluation_type=str(r[6]).strip() if len(r) > 6 and r[6] else "",
+                            evidence_nature=str(r[7]).strip() if len(r) > 7 and r[7] else "",
+                        )
+                    )
+                    stats["evidence_mappings"] += 1
+
+        if "Evidence Document Mapping" in wb.sheetnames and db.query(RuleEvidenceMapping).count() == 0:
+            ws_em = wb["Evidence Document Mapping"]
+            rows_em = [r for r in ws_em.iter_rows(values_only=True) if any(v is not None for v in r)]
+            for r in rows_em[1:]:
+                rid = str(r[0]).strip() if len(r) > 0 and r[0] else ""
+                if rid and db.query(ComplianceRule).filter_by(rule_id=rid).first():
+                    db.add(
+                        RuleEvidenceMapping(
+                            rule_id=rid,
+                            compliance_domain=str(r[1]).strip() if len(r) > 1 and r[1] else "",
+                            document_type_name=str(r[2]).strip() if len(r) > 2 and r[2] else "",
+                            document_catalogue_group=str(r[3]).strip() if len(r) > 3 and r[3] else "",
+                            catalogue_status=str(r[4]).strip() if len(r) > 4 and r[4] else "",
+                            expected_evidence=str(r[5]).strip() if len(r) > 5 and r[5] else "",
+                            evaluation_type=str(r[6]).strip() if len(r) > 6 and r[6] else "",
+                            evidence_nature=str(r[7]).strip() if len(r) > 7 and r[7] else "",
+                        )
+                    )
+                    stats["evidence_mappings"] += 1
+
+        if "Applicability Conditions" in wb.sheetnames and db.query(RuleApplicabilityCondition).count() == 0:
+            ws_ac = wb["Applicability Conditions"]
+            rows_ac = [r for r in ws_ac.iter_rows(values_only=True) if any(v is not None for v in r)]
+            h_ac = [str(h).strip() if h is not None else "" for h in rows_ac[0]]
+            for r in rows_ac[1:]:
+                d = {h_ac[i]: (str(r[i]).strip() if i < len(r) and r[i] is not None else "") for i in range(len(h_ac))}
+                rid = d.get("Rule ID", "")
+                if rid and db.query(ComplianceRule).filter_by(rule_id=rid).first():
+                    db.add(
+                        RuleApplicabilityCondition(
+                            rule_id=rid,
+                            industry_category=d.get("Industry Category", ""),
+                            applicability_status=d.get("Applicability Status", ""),
+                            how_it_applies=d.get("How It Applies", ""),
+                            conditions_thresholds=d.get("Conditions / Thresholds", ""),
+                            source_basis_clause=d.get("Source Basis (Clause)", ""),
+                            regulatory_source_id=d.get("Regulatory Source ID", ""),
+                        )
+                    )
+                    stats["applicability_conditions"] += 1
+
+        if "Ambiguity and Review Log" in wb.sheetnames:
+            ws_am = wb["Ambiguity and Review Log"]
+            rows_am = [r for r in ws_am.iter_rows(values_only=True) if any(v is not None for v in r)]
+            h_am = [str(h).strip() if h is not None else "" for h in rows_am[0]]
+            for r in rows_am[1:]:
+                d = {h_am[i]: (str(r[i]).strip() if i < len(r) and r[i] is not None else "") for i in range(len(h_am))}
+                lid = d.get("Log ID", "")
+                if not lid or db.query(RuleAmbiguityLog).filter_by(log_id=lid).first():
+                    continue
+                db.add(
+                    RuleAmbiguityLog(
+                        log_id=lid,
+                        rule_or_source=d.get("Rule ID / Source", ""),
+                        issue_type=d.get("Issue Type", ""),
+                        description=d.get("Description", ""),
+                        impact_on_dataset=d.get("Impact on Dataset", ""),
+                        clarification_needed=d.get("Clarification / Action Needed", ""),
+                        owner=d.get("Owner", ""),
+                        status=d.get("Status", ""),
+                        date_raised=d.get("Date Raised", ""),
+                    )
+                )
+                stats["ambiguity_logs"] += 1
         wb.close()
 
+    db.flush()
+    stats["rules_indexed"] = index_all_rules(db)
     db.commit()
     return stats

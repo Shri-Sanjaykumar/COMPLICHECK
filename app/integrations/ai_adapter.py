@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import ComplianceRule, Document, DocumentParagraph
+from app.vectordb.vector_store import semantic_rule_search
 
 
 _DOMAIN_KEYWORDS: Dict[str, List[str]] = {
@@ -103,45 +104,18 @@ def _match_rules_for_document(
     industry_category: str,
     domain_codes: List[str],
     paragraph_text: str,
+    document_type_name: Optional[str],
     top_k: int,
-) -> List[ComplianceRule]:
-    """Retrieve top-k candidate rules matching category + domains + paragraph keywords."""
-    all_rules = db.query(ComplianceRule).all()
-    cat_key = industry_category.split("/")[0].strip().lower()
-    dom_names = {
-        "GOV": "governance",
-        "CMP": "compliance",
-        "CRD": "credit",
-        "DLG": "digital lending",
-        "CON": "customer conduct",
-        "GRV": "grievance",
-        "KYC": "kyc",
-        "OUT": "outsourcing",
-        "ITC": "cyber",
-        "FRD": "fraud",
-        "PAY": "payment",
-        "DPP": "privacy",
-        "HR": "employee",
-        "BPO": "bpo",
-    }
-    target_dom_words = [dom_names.get(c, c.lower()) for c in domain_codes]
-    para_tokens = set(re.findall(r"[a-z]{4,}", paragraph_text.lower()))
-
-    scored: List[Tuple[int, ComplianceRule]] = []
-    for r in all_rules:
-        r_cat = r.industry_category.lower()
-        r_dom = r.compliance_domain.lower()
-        # Category screening
-        cat_match = (cat_key in r_cat) or ("all" in r_cat) or ("nbfc" in r_cat and "lending" in cat_key)
-        dom_match = any(w in r_dom for w in target_dom_words) if target_dom_words else True
-        if not (cat_match and dom_match):
-            continue
-        rule_tokens = set(re.findall(r"[a-z]{4,}", f"{r.rule_description} {r.expected_evidence or ''}".lower()))
-        overlap = len(para_tokens & rule_tokens)
-        scored.append((overlap, r))
-
-    scored.sort(key=lambda x: x[0], reverse=True)
-    return [r for _, r in scored[:top_k]]
+) -> List[Dict[str, Any]]:
+    """Delegate Rule Retrieval to Kathan's Vector DB semantic_rule_search."""
+    return semantic_rule_search(
+        db,
+        query_text=paragraph_text,
+        industry_category=industry_category,
+        domain_codes=domain_codes,
+        document_type_name=document_type_name,
+        top_k=top_k,
+    )
 
 
 def evaluate_document_paragraphs(
@@ -178,14 +152,15 @@ def evaluate_document_paragraphs(
 
     findings: List[Dict[str, Any]] = []
     for p in paragraphs:
-        rules = _match_rules_for_document(
+        matches = _match_rules_for_document(
             db,
             industry_category=document.industry_category,
             domain_codes=domain_codes,
             paragraph_text=p.redacted_text,
+            document_type_name=document.document_type_id,
             top_k=top_k_rules,
         )
-        if not rules:
+        if not matches:
             findings.append(
                 {
                     "evaluation_id": f"EVL-{uuid.uuid4().hex[:10].upper()}",
@@ -206,7 +181,8 @@ def evaluate_document_paragraphs(
             continue
 
         has_breach = any(pat.search(p.redacted_text) for pat in _BREACH_CUES)
-        for rule in rules[:3]:
+        for m in matches[:3]:
+            rule = m["rule_obj"]
             if has_breach:
                 status_val = "NON_COMPLIANT"
                 explanation = (
@@ -231,11 +207,11 @@ def evaluate_document_paragraphs(
             else:
                 status_val = "COMPLIANT"
                 explanation = (
-                    f"Paragraph addresses controls aligned with {rule.rule_id} ({rule.clause_reference}); "
-                    "no contradiction detected in extracted text."
+                    f"Paragraph addresses controls aligned with {rule.rule_id} ({rule.clause_reference}) "
+                    f"[vector similarity {m['similarity_score']}]; no contradiction detected."
                 )
                 review_req = False
-                conf = 0.84
+                conf = min(0.95, max(0.75, round(0.72 + m["similarity_score"] * 0.25, 2)))
 
             findings.append(
                 {
