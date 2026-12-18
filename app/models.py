@@ -263,6 +263,9 @@ class EvaluationResult(Base):
     official_source_url: Mapped[Optional[str]] = mapped_column(String(1024))
     confidence: Mapped[float] = mapped_column(Float, default=0.85)
     human_review_required: Mapped[bool] = mapped_column(Boolean, default=False)
+    reviewed_by: Mapped[Optional[str]] = mapped_column(String(128))
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    reviewer_notes: Mapped[Optional[str]] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     document: Mapped["Document"] = relationship(back_populates="evaluations")

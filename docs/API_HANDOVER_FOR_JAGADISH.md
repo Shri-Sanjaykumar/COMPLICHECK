@@ -306,9 +306,12 @@ const res = await fetch(`${API_BASE}/api/v1/documents/upload`, {
   "evaluation_status": "NOT_STARTED"
 }
 ```
+- **FormData Fields (both modes):**
+  - `async_mode`: `"false"` (default, returns immediately with extracted paragraphs) or `"true"` (queues extraction + AI classification in background; poll `GET /api/v1/documents/{document_id}/status`)
 - **Supporting Document Endpoints:**
   - `GET /api/v1/documents?organization_id={org_id}&domain_code={code}` — List documents
   - `GET /api/v1/documents/{document_id}` — Metadata + page-wise `paragraphs[]` (`paragraph_id`, `page_number`, `section_index`, `text`)
+  - `GET /api/v1/documents/{document_id}/download?disposition=inline|attachment` — Secure org-scoped original file preview/download
   - `PATCH /api/v1/documents/{document_id}/tags` — Update multi-domain tags
   - `DELETE /api/v1/documents/{document_id}` — Soft-delete document
 
@@ -376,9 +379,22 @@ const res = await fetch(`${API_BASE}/api/v1/documents/upload`, {
 - **Request JSON:**
   ```json
   {
-    "top_k_rules": 5
+    "top_k_rules": 5,
+    "async_mode": false
   }
   ```
+  *(Set `"async_mode": true` for large documents to queue evaluation in the background and poll `/status` until `evaluation_status == "COMPLETED"`.)*
+
+### 9C. Human Reviewer Sign-Off & Report Export
+- **Reviewer Sign-Off (`reviewer` / `admin` roles only):** `PATCH /api/v1/documents/{document_id}/evaluations/{evaluation_id}/review`
+  ```json
+  {
+    "compliance_status": "COMPLIANT",
+    "reviewer_notes": "Verified supporting SIEM logs",
+    "human_review_required": false
+  }
+  ```
+- **Download Audit Report (CSV or JSON):** `GET /api/v1/documents/{document_id}/evaluation/export?format=csv` (or `format=json`)
 
 ### 9B. Fetch Paragraph-Level Results Dashboard
 - **Endpoint:** `GET /api/v1/documents/{document_id}/evaluation` *(Header: `Authorization: Bearer <token>`)*

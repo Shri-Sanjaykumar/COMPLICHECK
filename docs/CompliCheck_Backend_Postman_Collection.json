@@ -595,6 +595,38 @@
           }
         },
         {
+          "name": "Download / Preview Document File",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/documents/{{document_id}}/download?disposition=inline",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents",
+                "{{document_id}}",
+                "download"
+              ],
+              "query": [
+                {
+                  "key": "disposition",
+                  "value": "inline"
+                }
+              ]
+            }
+          }
+        },
+        {
           "name": "Trigger Compliance Evaluation",
           "request": {
             "method": "POST",
@@ -624,7 +656,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"top_k_rules\": 5\n}"
+              "raw": "{\n  \"top_k_rules\": 5,\n  \"async_mode\": false\n}"
             }
           }
         },
@@ -650,6 +682,75 @@
                 "documents",
                 "{{document_id}}",
                 "evaluation"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Human Reviewer Sign-Off (Reviewer Role)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/documents/{{document_id}}/evaluations/{{evaluation_id}}/review",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents",
+                "{{document_id}}",
+                "evaluations",
+                "{{evaluation_id}}",
+                "review"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"compliance_status\": \"COMPLIANT\",\n  \"reviewer_notes\": \"Verified supporting logs\",\n  \"human_review_required\": false\n}"
+            }
+          }
+        },
+        {
+          "name": "Export Evaluation Report (CSV)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/documents/{{document_id}}/evaluation/export?format=csv",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents",
+                "{{document_id}}",
+                "evaluation",
+                "export"
+              ],
+              "query": [
+                {
+                  "key": "format",
+                  "value": "csv"
+                }
               ]
             }
           }

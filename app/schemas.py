@@ -89,6 +89,13 @@ class ClassificationConfirmRequest(BaseModel):
 class EvaluateDocumentRequest(BaseModel):
     top_k_rules: int = Field(default=5, ge=1, le=20)
     domain_filter: Optional[List[str]] = None
+    async_mode: bool = False
+
+
+class EvaluationReviewRequest(BaseModel):
+    compliance_status: ComplianceStatusLiteral
+    reviewer_notes: Optional[str] = None
+    human_review_required: bool = False
 
 
 class DocumentStatusOut(BaseModel):

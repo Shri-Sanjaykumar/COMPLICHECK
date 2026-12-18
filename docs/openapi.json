@@ -971,13 +971,70 @@
         }
       }
     },
+    "/api/v1/documents/{document_id}/download": {
+      "get": {
+        "tags": [
+          "Documents & Evaluation"
+        ],
+        "summary": "Download Document",
+        "description": "Securely download/preview an uploaded document with tenant isolation and path-traversal checks.",
+        "operationId": "download_document_api_v1_documents__document_id__download_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Document Id"
+            }
+          },
+          {
+            "name": "disposition",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(inline|attachment)$",
+              "default": "inline",
+              "title": "Disposition"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/documents/{document_id}/evaluate": {
       "post": {
         "tags": [
           "Documents & Evaluation"
         ],
         "summary": "Evaluate Document",
-        "description": "Trigger Ayush's Rule Retrieval + Paragraph-level AI Evaluation and persist JSON findings.",
+        "description": "Trigger Ayush's Rule Retrieval + Paragraph-level AI Evaluation (sync or async_mode=true).",
         "operationId": "evaluate_document_api_v1_documents__document_id__evaluate_post",
         "security": [
           {
@@ -1001,7 +1058,8 @@
               "schema": {
                 "$ref": "#/components/schemas/EvaluateDocumentRequest",
                 "default": {
-                  "top_k_rules": 5
+                  "top_k_rules": 5,
+                  "async_mode": false
                 }
               }
             }
@@ -1098,6 +1156,128 @@
             "schema": {
               "type": "string",
               "title": "Document Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/{document_id}/evaluations/{evaluation_id}/review": {
+      "patch": {
+        "tags": [
+          "Documents & Evaluation"
+        ],
+        "summary": "Review Evaluation Finding",
+        "description": "Human compliance reviewer sign-off / override for NEEDS_REVIEW or INSUFFICIENT_EVIDENCE findings.",
+        "operationId": "review_evaluation_finding_api_v1_documents__document_id__evaluations__evaluation_id__review_patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Document Id"
+            }
+          },
+          {
+            "name": "evaluation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Evaluation Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvaluationReviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/{document_id}/evaluation/export": {
+      "get": {
+        "tags": [
+          "Documents & Evaluation"
+        ],
+        "summary": "Export Document Evaluation",
+        "description": "Export compliance evaluation report as CSV or JSON for audit sign-off.",
+        "operationId": "export_document_evaluation_api_v1_documents__document_id__evaluation_export_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Document Id"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(csv|json)$",
+              "default": "csv",
+              "title": "Format"
             }
           }
         ],
@@ -1313,6 +1493,12 @@
             "type": "string",
             "title": "Version",
             "default": "1.0"
+          },
+          "async_mode": {
+            "type": "boolean",
+            "title": "Async Mode",
+            "description": "Set true for large files to process in background and poll /status",
+            "default": false
           },
           "file": {
             "type": "string",
@@ -1577,10 +1763,50 @@
               }
             ],
             "title": "Domain Filter"
+          },
+          "async_mode": {
+            "type": "boolean",
+            "title": "Async Mode",
+            "default": false
           }
         },
         "type": "object",
         "title": "EvaluateDocumentRequest"
+      },
+      "EvaluationReviewRequest": {
+        "properties": {
+          "compliance_status": {
+            "type": "string",
+            "enum": [
+              "COMPLIANT",
+              "NON_COMPLIANT",
+              "INSUFFICIENT_EVIDENCE",
+              "NEEDS_REVIEW"
+            ],
+            "title": "Compliance Status"
+          },
+          "reviewer_notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewer Notes"
+          },
+          "human_review_required": {
+            "type": "boolean",
+            "title": "Human Review Required",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "compliance_status"
+        ],
+        "title": "EvaluationReviewRequest"
       },
       "HTTPValidationError": {
         "properties": {

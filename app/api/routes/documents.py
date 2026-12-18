@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, PlainTextResponse
 from sqlalchemy.orm import Session
 
-from app.database import get_db
+from app.config import settings
+from app.database import get_db, session_scope
 from app.integrations.ai_adapter import (
     evaluate_document_paragraphs,
     suggest_document_classification,
@@ -30,8 +34,9 @@ from app.schemas import (
     DocumentStatusOut,
     DocumentTagsUpdateRequest,
     EvaluateDocumentRequest,
+    EvaluationReviewRequest,
 )
-from app.security.auth import get_current_user
+from app.security.auth import get_current_user, require_roles
 from app.security.tenant import enforce_org_access, write_audit_log
 from app.security.upload_guard import validate_and_store_upload
 
@@ -83,8 +88,135 @@ def _serialize_doc(doc: Document) -> dict:
     }
 
 
+def _process_and_classify_core(
+    db: Session,
+    *,
+    doc: Document,
+    stored_path: Path,
+    extension: str,
+    mode: str,
+    parsed_domains: List[str],
+) -> None:
+    para_objs: List[DocumentParagraph] = []
+    try:
+        extracted = extract_paragraphs_for_document(
+            document_id=doc.document_id,
+            file_path=stored_path,
+            extension=extension,
+        )
+        db.query(DocumentParagraph).filter_by(document_id=doc.document_id).delete()
+        for item in extracted:
+            p_obj = DocumentParagraph(
+                paragraph_id=item["paragraph_id"],
+                document_id=doc.document_id,
+                organization_id=doc.organization_id,
+                page_number=item["page_number"],
+                section_index=item["section_index"],
+                text=item["text"],
+                redacted_text=item.get("redacted_text", item["text"]),
+                char_count=item.get("char_count", len(item["text"])),
+            )
+            db.add(p_obj)
+            para_objs.append(p_obj)
+        doc.processing_status = "COMPLETED"
+        doc.processing_error = None
+        doc.section_count = len(para_objs)
+    except Exception as exc:
+        doc.processing_status = "FAILED"
+        doc.processing_error = str(exc)
+
+    if doc.processing_status == "COMPLETED" and (mode == "GENERIC" or not parsed_domains):
+        try:
+            suggestion = suggest_document_classification(document=doc, paragraphs=para_objs)
+            doc.ai_suggested_category = suggestion.get("suggested_category")
+            sugg_doms = suggestion.get("suggested_domains", [])
+            doc.ai_suggested_domains_json = json.dumps(sugg_doms)
+            doc.ai_suggested_doc_type = suggestion.get("suggested_doc_type")
+            doc.ai_confidence = suggestion.get("confidence")
+            doc.ai_uncertainty_flag = bool(suggestion.get("uncertainty_flag", False))
+            doc.classification_status = "AI_SUGGESTED_NEEDS_CONFIRMATION"
+            for dom in sugg_doms:
+                if dom not in parsed_domains:
+                    db.add(DocumentDomainTag(document_id=doc.document_id, domain_code=dom, is_ai_suggested=True, is_confirmed=False))
+            if not doc.primary_domain_code and sugg_doms:
+                doc.primary_domain_code = sugg_doms[0]
+        except Exception:
+            doc.classification_status = "AI_SUGGESTED_NEEDS_CONFIRMATION"
+            doc.ai_uncertainty_flag = True
+
+
+def _bg_process_and_classify(
+    document_id: str,
+    stored_path_str: str,
+    extension: str,
+    mode: str,
+    parsed_domains: List[str],
+) -> None:
+    with session_scope() as db:
+        doc = db.query(Document).filter_by(document_id=document_id).first()
+        if not doc:
+            return
+        _process_and_classify_core(
+            db,
+            doc=doc,
+            stored_path=Path(stored_path_str),
+            extension=extension,
+            mode=mode,
+            parsed_domains=parsed_domains,
+        )
+
+
+def _run_evaluation_core(
+    db: Session,
+    *,
+    doc: Document,
+    doms: List[str],
+    top_k_rules: int,
+) -> None:
+    try:
+        findings = evaluate_document_paragraphs(
+            db,
+            document=doc,
+            paragraphs=sorted(doc.paragraphs, key=lambda x: x.section_index),
+            domain_codes=doms,
+            top_k_rules=top_k_rules,
+        )
+        db.query(EvaluationResult).filter_by(document_id=doc.document_id).delete()
+        for f in findings:
+            db.add(
+                EvaluationResult(
+                    evaluation_id=f["evaluation_id"],
+                    document_id=doc.document_id,
+                    organization_id=doc.organization_id,
+                    paragraph_id=f["paragraph_id"],
+                    page_number=f["page_number"],
+                    rule_id=f["rule_id"],
+                    compliance_status=f["compliance_status"],
+                    explanation=f["explanation"],
+                    source_reference=f.get("source_reference"),
+                    official_source_url=f.get("official_source_url"),
+                    confidence=f.get("confidence", 0.8),
+                    human_review_required=bool(f.get("human_review_required", False)),
+                )
+            )
+        doc.evaluation_status = "COMPLETED"
+        doc.evaluation_error = None
+    except Exception as exc:
+        doc.evaluation_status = "FAILED"
+        doc.evaluation_error = str(exc)
+
+
+def _bg_evaluate_document(document_id: str, doms: List[str], top_k_rules: int) -> None:
+    with session_scope() as db:
+        doc = db.query(Document).filter_by(document_id=document_id).first()
+        if not doc:
+            return
+        _run_evaluation_core(db, doc=doc, doms=doms, top_k_rules=top_k_rules)
+
+
 @router.post("/upload", status_code=201)
 async def upload_document(
+    background_tasks: BackgroundTasks,
     organization_id: str = Form(...),
     upload_mode: str = Form("STRUCTURED"),  # STRUCTURED | GENERIC
     title: Optional[str] = Form(None),
@@ -96,6 +228,7 @@ async def upload_document(
     owner: Optional[str] = Form(None),
     effective_date: Optional[str] = Form(None),
     version: str = Form("1.0"),
+    async_mode: bool = Form(False, description="Set true for large files to process in background and poll /status"),
     file: UploadFile = File(...),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -150,52 +283,24 @@ async def upload_document(
     for dom in parsed_domains:
         db.add(DocumentDomainTag(document_id=doc_id, domain_code=dom, is_ai_suggested=False, is_confirmed=True))
 
-    # Step 1: Document Processing (Ved's module/adapter)
-    para_objs: List[DocumentParagraph] = []
-    try:
-        extracted = extract_paragraphs_for_document(
-            document_id=doc_id,
-            file_path=stored.stored_path,
-            extension=stored.extension,
+    if async_mode:
+        background_tasks.add_task(
+            _bg_process_and_classify,
+            doc_id,
+            str(stored.stored_path),
+            stored.extension,
+            mode,
+            parsed_domains,
         )
-        for item in extracted:
-            p_obj = DocumentParagraph(
-                paragraph_id=item["paragraph_id"],
-                document_id=doc_id,
-                organization_id=organization_id,
-                page_number=item["page_number"],
-                section_index=item["section_index"],
-                text=item["text"],
-                redacted_text=item.get("redacted_text", item["text"]),
-                char_count=item.get("char_count", len(item["text"])),
-            )
-            db.add(p_obj)
-            para_objs.append(p_obj)
-        doc.processing_status = "COMPLETED"
-        doc.section_count = len(para_objs)
-    except Exception as exc:
-        doc.processing_status = "FAILED"
-        doc.processing_error = str(exc)
-
-    # Step 2: AI Classification Suggestion (Ayush Part 1) for GENERIC or untagged uploads
-    if doc.processing_status == "COMPLETED" and (mode == "GENERIC" or not parsed_domains):
-        try:
-            suggestion = suggest_document_classification(document=doc, paragraphs=para_objs)
-            doc.ai_suggested_category = suggestion.get("suggested_category")
-            sugg_doms = suggestion.get("suggested_domains", [])
-            doc.ai_suggested_domains_json = json.dumps(sugg_doms)
-            doc.ai_suggested_doc_type = suggestion.get("suggested_doc_type")
-            doc.ai_confidence = suggestion.get("confidence")
-            doc.ai_uncertainty_flag = bool(suggestion.get("uncertainty_flag", False))
-            doc.classification_status = "AI_SUGGESTED_NEEDS_CONFIRMATION"
-            for dom in sugg_doms:
-                if dom not in parsed_domains:
-                    db.add(DocumentDomainTag(document_id=doc_id, domain_code=dom, is_ai_suggested=True, is_confirmed=False))
-            if not doc.primary_domain_code and sugg_doms:
-                doc.primary_domain_code = sugg_doms[0]
-        except Exception:
-            doc.classification_status = "AI_SUGGESTED_NEEDS_CONFIRMATION"
-            doc.ai_uncertainty_flag = True
+    else:
+        _process_and_classify_core(
+            db,
+            doc=doc,
+            stored_path=stored.stored_path,
+            extension=stored.extension,
+            mode=mode,
+            parsed_domains=parsed_domains,
+        )
 
     write_audit_log(
         db,
@@ -206,6 +311,7 @@ async def upload_document(
         organization_id=organization_id,
         details={
             "upload_mode": mode,
+            "async_mode": async_mode,
             "filename": stored.safe_original_name,
             "sha256": stored.sha256_hash,
             "processing_status": doc.processing_status,
@@ -394,14 +500,51 @@ def confirm_document_classification(
     return _serialize_doc(doc)
 
 
+@router.get("/{document_id}/download")
+def download_document(
+    document_id: str,
+    disposition: str = Query(default="inline", pattern="^(inline|attachment)$"),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Securely download/preview an uploaded document with tenant isolation and path-traversal checks."""
+    doc = db.query(Document).filter_by(document_id=document_id, is_deleted=False).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    enforce_org_access(db, user=user, target_org_id=doc.organization_id, resource_type="DocumentDownload", resource_id=document_id)
+
+    storage_root = Path(settings.storage_dir).resolve()
+    file_path = Path(doc.stored_path).resolve()
+    if not file_path.is_relative_to(storage_root) or not file_path.exists():
+        raise HTTPException(status_code=404, detail="Stored file not found or outside authorized storage boundary")
+
+    write_audit_log(
+        db,
+        action="DOCUMENT_DOWNLOADED",
+        resource_type="Document",
+        resource_id=document_id,
+        user=user,
+        organization_id=doc.organization_id,
+        details={"disposition": disposition},
+    )
+    db.commit()
+    return FileResponse(
+        path=str(file_path),
+        media_type=doc.mime_type or "application/octet-stream",
+        filename=doc.original_filename,
+        content_disposition_type=disposition,
+    )
+
+
 @router.post("/{document_id}/evaluate")
 def evaluate_document(
     document_id: str,
+    background_tasks: BackgroundTasks,
     payload: EvaluateDocumentRequest = EvaluateDocumentRequest(),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Trigger Ayush's Rule Retrieval + Paragraph-level AI Evaluation and persist JSON findings."""
+    """Trigger Ayush's Rule Retrieval + Paragraph-level AI Evaluation (sync or async_mode=true)."""
     doc = db.query(Document).filter_by(document_id=document_id, is_deleted=False).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
@@ -411,41 +554,29 @@ def evaluate_document(
         raise HTTPException(status_code=400, detail="Document text extraction must complete before evaluation.")
 
     doc.evaluation_status = "RUNNING"
-    db.flush()
-
     doms = payload.domain_filter or [t.domain_code for t in doc.domain_tags] or ([doc.primary_domain_code] if doc.primary_domain_code else [])
-    try:
-        findings = evaluate_document_paragraphs(
-            db,
-            document=doc,
-            paragraphs=sorted(doc.paragraphs, key=lambda x: x.section_index),
-            domain_codes=doms,
-            top_k_rules=payload.top_k_rules,
-        )
-        db.query(EvaluationResult).filter_by(document_id=document_id).delete()
-        for f in findings:
-            db.add(
-                EvaluationResult(
-                    evaluation_id=f["evaluation_id"],
-                    document_id=document_id,
-                    organization_id=doc.organization_id,
-                    paragraph_id=f["paragraph_id"],
-                    page_number=f["page_number"],
-                    rule_id=f["rule_id"],
-                    compliance_status=f["compliance_status"],
-                    explanation=f["explanation"],
-                    source_reference=f.get("source_reference"),
-                    official_source_url=f.get("official_source_url"),
-                    confidence=f.get("confidence", 0.8),
-                    human_review_required=bool(f.get("human_review_required", False)),
-                )
-            )
-        doc.evaluation_status = "COMPLETED"
-        doc.evaluation_error = None
-    except Exception as exc:
-        doc.evaluation_status = "FAILED"
-        doc.evaluation_error = str(exc)
 
+    if payload.async_mode:
+        write_audit_log(
+            db,
+            action="DOCUMENT_EVALUATION_QUEUED",
+            resource_type="Document",
+            resource_id=document_id,
+            user=user,
+            organization_id=doc.organization_id,
+            details={"async_mode": True, "domains": doms},
+        )
+        db.commit()
+        background_tasks.add_task(_bg_evaluate_document, document_id, doms, payload.top_k_rules)
+        return {
+            "document_id": document_id,
+            "organization_id": doc.organization_id,
+            "evaluation_status": "RUNNING",
+            "message": "Evaluation queued in background; poll /status until COMPLETED.",
+        }
+
+    db.flush()
+    _run_evaluation_core(db, doc=doc, doms=doms, top_k_rules=payload.top_k_rules)
     write_audit_log(
         db,
         action="DOCUMENT_EVALUATED",
@@ -534,10 +665,98 @@ def get_document_evaluation(
                 "official_source_url": r.official_source_url,
                 "confidence": r.confidence,
                 "human_review_required": r.human_review_required,
+                "reviewed_by": r.reviewed_by,
+                "reviewed_at": r.reviewed_at.isoformat() if r.reviewed_at else None,
+                "reviewer_notes": r.reviewer_notes,
             }
             for r in results
         ],
     }
+
+
+@router.patch("/{document_id}/evaluations/{evaluation_id}/review")
+def review_evaluation_finding(
+    document_id: str,
+    evaluation_id: str,
+    payload: EvaluationReviewRequest,
+    user: User = Depends(require_roles("reviewer", "admin")),
+    db: Session = Depends(get_db),
+):
+    """Human compliance reviewer sign-off / override for NEEDS_REVIEW or INSUFFICIENT_EVIDENCE findings."""
+    finding = db.query(EvaluationResult).filter_by(document_id=document_id, evaluation_id=evaluation_id).first()
+    if not finding:
+        raise HTTPException(status_code=404, detail="Evaluation finding not found")
+
+    prev_status = finding.compliance_status
+    finding.compliance_status = payload.compliance_status
+    finding.human_review_required = payload.human_review_required
+    finding.reviewed_by = user.email
+    finding.reviewed_at = datetime.now(timezone.utc)
+    if payload.reviewer_notes is not None:
+        finding.reviewer_notes = payload.reviewer_notes
+
+    write_audit_log(
+        db,
+        action="FINDING_HUMAN_REVIEWED",
+        resource_type="EvaluationResult",
+        resource_id=evaluation_id,
+        user=user,
+        organization_id=finding.organization_id,
+        details={
+            "document_id": document_id,
+            "previous_status": prev_status,
+            "new_status": payload.compliance_status,
+            "notes": payload.reviewer_notes,
+        },
+    )
+    db.commit()
+    db.refresh(finding)
+    return {
+        "evaluation_id": finding.evaluation_id,
+        "document_id": finding.document_id,
+        "compliance_status": finding.compliance_status,
+        "human_review_required": finding.human_review_required,
+        "reviewed_by": finding.reviewed_by,
+        "reviewed_at": finding.reviewed_at.isoformat() if finding.reviewed_at else None,
+        "reviewer_notes": finding.reviewer_notes,
+    }
+
+
+@router.get("/{document_id}/evaluation/export")
+def export_document_evaluation(
+    document_id: str,
+    format: str = Query(default="csv", pattern="^(csv|json)$"),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Export compliance evaluation report as CSV or JSON for audit sign-off."""
+    data = get_document_evaluation(document_id=document_id, user=user, db=db)
+    if format == "json":
+        return PlainTextResponse(
+            json.dumps(data, indent=2),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{document_id}_evaluation.json"'},
+        )
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow([
+        "Evaluation ID", "Document ID", "Paragraph ID", "Page", "Rule ID",
+        "Compliance Status", "Human Review Required", "Reviewed By",
+        "Reviewer Notes", "Source Reference", "Official URL", "Explanation",
+    ])
+    for f in data["findings"]:
+        writer.writerow([
+            f["evaluation_id"], f["document_id"], f["paragraph_id"], f["page_number"],
+            f["rule_id"], f["compliance_status"], f["human_review_required"],
+            f["reviewed_by"] or "", f["reviewer_notes"] or "",
+            f["source_reference"] or "", f["official_source_url"] or "", f["explanation"],
+        ])
+    return PlainTextResponse(
+        buf.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{document_id}_evaluation.csv"'},
+    )
 
 
 @router.delete("/{document_id}")
