@@ -206,6 +206,8 @@ def evaluate_document_paragraphs(
         has_breach = _text_has_unnegated_breach(p.redacted_text)
         for m in matches[:3]:
             rule = m["rule_obj"]
+            req_cls = (rule.requirement_classification or "").lower()
+            rev_status = (rule.human_review_status or "").lower()
             if has_breach:
                 status_val = "NON_COMPLIANT"
                 explanation = (
@@ -214,6 +216,14 @@ def evaluate_document_paragraphs(
                 )
                 review_req = True
                 conf = 0.86
+            elif "uncertain" in req_cls or "flagged" in req_cls or "flagged" in rev_status:
+                status_val = "NEEDS_REVIEW"
+                explanation = (
+                    f"Rule {rule.rule_id} is classified as '{rule.requirement_classification or 'Flagged for Verification'}' "
+                    f"and requires human regulatory applicability review."
+                )
+                review_req = True
+                conf = 0.72
             elif rule.evaluation_type == "Operational Evidence" or "Cannot be fully assessed" in (rule.assessment_limitation or ""):
                 status_val = "INSUFFICIENT_EVIDENCE"
                 explanation = (
@@ -222,7 +232,7 @@ def evaluate_document_paragraphs(
                 )
                 review_req = True
                 conf = 0.78
-            elif "Pending review" in (rule.human_review_status or "") and len(p.redacted_text) < 40:
+            elif "pending review" in rev_status and len(p.redacted_text) < 40:
                 status_val = "NEEDS_REVIEW"
                 explanation = f"Short/ambiguous paragraph relative to {rule.rule_id}; route for human reviewer verification."
                 review_req = True

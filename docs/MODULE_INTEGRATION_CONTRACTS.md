@@ -36,7 +36,7 @@ The CompliCheck backend uses **pluggable service adapters** inside `app/integrat
 **Production Switch to PostgreSQL + `pgvector`:**
 1. Set `COMPLICHECK_DATABASE_URL=postgresql+psycopg2://<user>:<pass>@<host>:5432/complicheck`.
 2. Run `alembic upgrade head` and execute `db/postgres_schema.sql` to attach `VECTOR(256)` columns and `ivfflat` cosine indexes.
-3. Point `COMPLICHECK_RULES_XLSX_PATH` (default: `data/Master_Compliance_Rules_Dataset_v1.0.xlsx`) to updated rules workbooks and call `POST /api/v1/kb/reindex`.
+3. Point `COMPLICHECK_RULES_XLSX_PATH` (default: `data/Master_Compliance_Rules_Dataset_v1.1_Validated-v2.xlsx`) to updated rules workbooks and call `POST /api/v1/kb/reindex`.
 
 ---
 

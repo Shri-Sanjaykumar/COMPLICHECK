@@ -39,3 +39,17 @@ def test_vector_semantic_rule_search(client):
     assert any("ITC" in rid for rid in rule_ids)
     assert data["results"][0]["similarity_score"] > 0
     assert data["results"][0]["official_source_url"]
+
+
+def test_validated_v1_1_classification_fields_and_flagging(client):
+    res = client.get("/api/v1/taxonomy/rules?limit=200")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["total"] == 113
+    classes = {r["requirement_classification"] for r in body["rules"]}
+    assert "Applicable" in classes
+    assert "Conditional" in classes
+    assert "Uncertain / Flagged for Verification" in classes
+    dpp_detail = client.get("/api/v1/kb/rules/CR-GEN-DPP-001").json()
+    assert dpp_detail["rule"]["requirement_classification"] == "Uncertain / Flagged for Verification"
+    assert dpp_detail["rule"]["validation_date"] == "18-Dec-2026"

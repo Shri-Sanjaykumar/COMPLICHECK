@@ -239,7 +239,7 @@ class RegulatorySource(Base):
 
 
 class ComplianceRule(Base):
-    """Master Compliance Rules table seeded from Master_Compliance_Rules_Dataset_v1.0.xlsx."""
+    """Master Compliance Rules table seeded from Master_Compliance_Rules_Dataset_v1.1_Validated-v2.xlsx."""
     __tablename__ = "compliance_rules"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -260,6 +260,8 @@ class ComplianceRule(Base):
     research_verification_status: Mapped[Optional[str]] = mapped_column(String(256))
     assessment_limitation: Mapped[Optional[str]] = mapped_column(Text)
     human_review_status: Mapped[Optional[str]] = mapped_column(String(128))
+    requirement_classification: Mapped[Optional[str]] = mapped_column(String(128))
+    validation_date: Mapped[Optional[str]] = mapped_column(String(64))
 
 
 class RuleEvidenceMapping(Base):

@@ -19,7 +19,7 @@ Implemented via `app/integrations/seed_loader.py` and exposed at `/api/v1/taxono
 ---
 
 ## 2. Regulatory Sources & Master Compliance Rules Dataset
-**Bundled Workbook:** `data/Master_Compliance_Rules_Dataset_v1.0.xlsx`
+**Bundled Validated Workbook:** `data/Master_Compliance_Rules_Dataset_v1.1_Validated-v2.xlsx` (Validated Baseline v1.1)
 
 | Worksheet | Rows Loaded | Target Backend Table | Purpose |
 |---|---|---|---|

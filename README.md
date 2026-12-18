@@ -14,7 +14,7 @@
 - **Database & Vector Store (`app/models.py`, `app/vectordb/`, `alembic/`, `db/postgres_schema.sql`):**
   - Full 18-table relational schema managed via SQLAlchemy 2.0 + Alembic migrations (`0001_initial_initial_schema.py`), paired with 256-dim hybrid semantic vector embeddings (`RuleEmbedding`, `ParagraphEmbedding`), PostgreSQL `pgvector` DDL, and `/api/v1/kb/*` semantic search APIs.
 - **Taxonomy & Regulatory Knowledge Base (`app/integrations/seed_loader.py`, `data/`):**
-  - Auto-seeds 4 Industry Categories, 12 Compliance Domains, Document Types + `OTHER_ORG_SPECIFIC` / `GENERIC_UPLOAD` options, 36 Regulatory Sources, 113 Master Compliance Rules, 257 Evidence Mappings, 452 Applicability Conditions, and 32 Ambiguity Logs from `data/Master_Compliance_Rules_Dataset_v1.0.xlsx`.
+  - Auto-seeds 4 Industry Categories, 12 Compliance Domains, Document Types + `OTHER_ORG_SPECIFIC` / `GENERIC_UPLOAD` options, 36 Regulatory Sources, 113 Validated Compliance Rules (with `Applicable` / `Conditional` / `Uncertain` classifications), 257 Evidence Mappings, 452 Applicability Conditions, and 32 Ambiguity Logs from `data/Master_Compliance_Rules_Dataset_v1.1_Validated-v2.xlsx`.
 - **AI Classification & Compliance Evaluation (`app/integrations/ai_adapter.py`):**
   - Connected to `semantic_rule_search()` vector retrieval with negation-aware compliance heuristics (`COMPLIANT`, `NON_COMPLIANT`, `INSUFFICIENT_EVIDENCE`, `NEEDS_REVIEW`), pluggable to an external LLM HTTP microservice via `COMPLICHECK_AI_SERVICE_URL`.
 

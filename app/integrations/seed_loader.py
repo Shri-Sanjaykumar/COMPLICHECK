@@ -226,7 +226,16 @@ def seed_taxonomy_and_rules(db: Session) -> Dict[str, int]:
             for r in rows[1:]:
                 d = {headers[i]: (str(r[i]).strip() if i < len(r) and r[i] is not None else "") for i in range(len(headers))}
                 rid = d.get("Rule ID", "")
-                if not rid or db.query(ComplianceRule).filter_by(rule_id=rid).first():
+                if not rid:
+                    continue
+                existing_rule = db.query(ComplianceRule).filter_by(rule_id=rid).first()
+                if existing_rule:
+                    existing_rule.human_review_status = d.get("Human Review Status", "")
+                    existing_rule.requirement_classification = d.get("Requirement Classification", "")
+                    existing_rule.validation_date = d.get("Validation Date", "")
+                    existing_rule.effective_date = d.get("Effective Date", "")
+                    existing_rule.research_verification_status = d.get("Research Verification Status", "")
+                    existing_rule.assessment_limitation = d.get("Assessment Limitation", "")
                     continue
                 db.add(
                     ComplianceRule(
@@ -247,6 +256,8 @@ def seed_taxonomy_and_rules(db: Session) -> Dict[str, int]:
                         research_verification_status=d.get("Research Verification Status", ""),
                         assessment_limitation=d.get("Assessment Limitation", ""),
                         human_review_status=d.get("Human Review Status", ""),
+                        requirement_classification=d.get("Requirement Classification", ""),
+                        validation_date=d.get("Validation Date", ""),
                     )
                 )
                 stats["rules"] += 1

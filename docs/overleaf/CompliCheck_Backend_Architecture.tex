@@ -339,7 +339,7 @@ The persistence tier uses a dual-compatible SQLAlchemy 2.0 ORM architecture that
 \end{longtable}
 
 \subsection{Dataset Seeding \& Schema Migration Governance}
-On application startup, \texttt{app/integrations/seed\_loader.py} reads the bundled workbook \texttt{data/Master\_Compliance\_Rules\_Dataset\_v1.0.xlsx} idempotently, populates all taxonomy and regulatory knowledge base tables, and invokes \texttt{index\_all\_rules()} to materialize the semantic vector store. Schema changes are versioned in \texttt{alembic/versions/0001\_initial\_initial\_schema.py} and augmented in PostgreSQL by IVFFlat cosine indexes in \texttt{db/postgres\_schema.sql}.
+On application startup, \texttt{app/integrations/seed\_loader.py} reads the bundled validated workbook \texttt{data/Master\_Compliance\_Rules\_Dataset\_v1.1\_Validated-v2.xlsx} idempotently, populates all taxonomy and regulatory knowledge base tables, and invokes \texttt{index\_all\_rules()} to materialize the semantic vector store. Schema changes are versioned in \texttt{alembic/versions/} (\texttt{0001\_initial} and \texttt{0002\_validated\_rules}) and augmented in PostgreSQL by IVFFlat cosine indexes in \texttt{db/postgres\_schema.sql}.
 
 \clearpage
 

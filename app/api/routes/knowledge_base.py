@@ -104,6 +104,8 @@ def get_rule_full_traceability(rule_id: str, db: Session = Depends(get_db)):
             "official_source_url": rule.official_source_url,
             "assessment_limitation": rule.assessment_limitation,
             "human_review_status": rule.human_review_status,
+            "requirement_classification": rule.requirement_classification,
+            "validation_date": rule.validation_date,
         },
         "evidence_mappings": [
             {

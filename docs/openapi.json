@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "CompliCheck Backend API (Document & Compliance Management)",
+    "title": "CompliCheck Backend API",
     "description": "Secure Backend, API & Document Management Service for CompliCheck. Supports Organization Registration, 5-Level Category/Domain/Document Taxonomy, Structured & Generic Uploads, AI Classification Confirmation, and Paragraph-Level Evaluation.",
     "version": "1.0.0-phase1"
   },

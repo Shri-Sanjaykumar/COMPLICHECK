@@ -178,6 +178,8 @@ def list_master_rules(
                 "effective_date": r.effective_date,
                 "official_source_url": r.official_source_url,
                 "human_review_status": r.human_review_status,
+                "requirement_classification": r.requirement_classification,
+                "validation_date": r.validation_date,
             }
         )
     return {"total": len(filtered), "rules": filtered[:limit]}
