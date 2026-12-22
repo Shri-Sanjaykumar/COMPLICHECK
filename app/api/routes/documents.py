@@ -44,6 +44,27 @@ from app.security.upload_guard import validate_and_store_upload
 router = APIRouter(prefix="/api/v1/documents", tags=["Documents & Evaluation"])
 
 
+_EXT_MIME_MAP = {
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".txt": "text/plain; charset=utf-8",
+    ".md": "text/markdown; charset=utf-8",
+}
+
+
+def _resolve_mime_type(ext: str, supplied: Optional[str]) -> str:
+    if supplied and supplied.strip() and supplied.strip().lower() != "application/octet-stream":
+        return supplied.strip()
+    return _EXT_MIME_MAP.get(ext.lower(), "application/octet-stream")
+
+
+def _normalize_domain_codes(raw_domains: List[str], *, require_non_empty: bool = True) -> List[str]:
+    clean = list(dict.fromkeys(d.strip().upper() for d in raw_domains if d and d.strip()))
+    if require_non_empty and not clean:
+        raise HTTPException(status_code=400, detail="At least one valid non-empty domain code is required.")
+    return clean
+
+
 def _serialize_doc(doc: Document) -> dict:
     tags = [
         {
@@ -129,7 +150,7 @@ async def upload_document(
     )
 
     doc_id = f"DOC-{uuid.uuid4().hex[:10].upper()}"
-    parsed_domains = [d.strip().upper() for d in (domain_codes or "").split(",") if d.strip()]
+    parsed_domains = _normalize_domain_codes((domain_codes or "").split(","), require_non_empty=False)
     primary_dom = parsed_domains[0] if parsed_domains else None
     resolved_cat = industry_category or org.industry_category
 
@@ -141,7 +162,7 @@ async def upload_document(
         custom_description=custom_description,
         original_filename=stored.safe_original_name,
         stored_path=str(stored.stored_path),
-        mime_type=file.content_type,
+        mime_type=_resolve_mime_type(stored.extension, file.content_type),
         file_size_bytes=stored.file_size_bytes,
         sha256_hash=stored.sha256_hash,
         industry_category=resolved_cat,
@@ -308,7 +329,7 @@ def update_document_tags(
     enforce_org_access(db, user=user, target_org_id=doc.organization_id, resource_type="DocumentTags", resource_id=document_id)
 
     db.query(DocumentDomainTag).filter_by(document_id=document_id).delete()
-    clean_domains = [d.strip().upper() for d in payload.domain_codes if d.strip()]
+    clean_domains = _normalize_domain_codes(payload.domain_codes, require_non_empty=True)
     for dom in clean_domains:
         db.add(DocumentDomainTag(document_id=document_id, domain_code=dom, is_ai_suggested=False, is_confirmed=True))
 
@@ -398,7 +419,7 @@ def confirm_document_classification(
     doc.document_type_id = payload.confirmed_doc_type
     if payload.confirmed_group_code:
         doc.document_group_code = payload.confirmed_group_code
-    clean_doms = [d.strip().upper() for d in payload.confirmed_domains if d.strip()]
+    clean_doms = _normalize_domain_codes(payload.confirmed_domains, require_non_empty=True)
     doc.primary_domain_code = clean_doms[0]
     doc.classification_status = "CONFIRMED" if payload.accept_ai_suggestion else "OVERRIDDEN"
     doc.confirmed_by = user.user_id
@@ -453,7 +474,7 @@ def download_document(
     db.commit()
     return FileResponse(
         path=str(file_path),
-        media_type=doc.mime_type or "application/octet-stream",
+        media_type=_resolve_mime_type(file_path.suffix, doc.mime_type),
         filename=doc.original_filename,
         content_disposition_type=disposition,
     )
@@ -639,6 +660,9 @@ def review_evaluation_finding(
     db: Session = Depends(get_db),
 ):
     """Human compliance reviewer sign-off / override for NEEDS_REVIEW or INSUFFICIENT_EVIDENCE findings."""
+    doc = db.query(Document).filter_by(document_id=document_id, is_deleted=False).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
     finding = db.query(EvaluationResult).filter_by(document_id=document_id, evaluation_id=evaluation_id).first()
     if not finding:
         raise HTTPException(status_code=404, detail="Evaluation finding not found")

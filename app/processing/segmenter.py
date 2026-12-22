@@ -12,6 +12,12 @@ _HEADING_RE = re.compile(
 MAX_PARAGRAPH_CHARS = 1500
 
 
+def _clean_whitespace(text: str) -> str:
+    """Normalize internal spaces/tabs per line while collapsing soft newlines inside a paragraph."""
+    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in text.splitlines() if ln.strip()]
+    return " ".join(lines).strip()
+
+
 def _split_oversized_block(text: str, max_chars: int = MAX_PARAGRAPH_CHARS) -> List[str]:
     if len(text) <= max_chars:
         return [text]
@@ -35,15 +41,17 @@ def _split_oversized_block(text: str, max_chars: int = MAX_PARAGRAPH_CHARS) -> L
     return chunks or [text[:max_chars]]
 
 
-def segment_text_into_paragraphs(page_text: str) -> List[Dict[str, Any]]:
-    """Split page text into structured paragraphs while preserving heading context."""
+def segment_text_into_paragraphs(
+    page_text: str,
+    initial_heading: str = "General",
+) -> List[Dict[str, Any]]:
+    """Split page/block text into structured paragraphs while preserving heading context."""
     cleaned = (page_text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
     if not cleaned:
         return []
 
     raw_blocks = [b.strip() for b in re.split(r"\n\s*\n+", cleaned) if b.strip()]
     if len(raw_blocks) == 1 and "\n" in raw_blocks[0]:
-        # Handle single-newline separated sections/headings cleanly
         lines = [ln.strip() for ln in raw_blocks[0].splitlines() if ln.strip()]
         grouped: List[str] = []
         buf: List[str] = []
@@ -58,14 +66,21 @@ def segment_text_into_paragraphs(page_text: str) -> List[Dict[str, Any]]:
         raw_blocks = grouped
 
     results: List[Dict[str, Any]] = []
-    current_heading = "General"
+    current_heading = initial_heading or "General"
 
     for block in raw_blocks:
-        first_line = block.splitlines()[0].strip()
+        lines_in_block = [re.sub(r"[ \t]+", " ", ln).strip() for ln in block.splitlines() if ln.strip()]
+        if not lines_in_block:
+            continue
+        first_line = lines_in_block[0]
         if _HEADING_RE.match(first_line):
             current_heading = first_line[:120]
 
-        for piece in _split_oversized_block(block):
+        normalized_block = _clean_whitespace("\n".join(lines_in_block))
+        if not normalized_block:
+            continue
+
+        for piece in _split_oversized_block(normalized_block):
             words = re.findall(r"\S+", piece)
             results.append(
                 {

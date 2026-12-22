@@ -8,24 +8,12 @@ The CompliCheck backend uses **pluggable service adapters** inside `app/integrat
 **Built-in Engine:** `app.processing.pipeline.process_document_file()`  
 **External Service Mode:** Set `COMPLICHECK_PROCESSOR_SERVICE_URL=http://127.0.0.1:8001` in `.env`.
 
-**Expected HTTP Contract (`POST /process` multipart):**
-- Request: `document_id` (form), `file` (PDF/DOCX/TXT/MD)
-- Response JSON:
-  ```json
-  {
-    "document_id": "DOC-1234567890",
-    "paragraphs": [
-      {
-        "paragraph_id": "DOC-1234567890-P001-S0001",
-        "page_number": 1,
-        "section_index": 1,
-        "heading_context": "Section 1",
-        "text": "Extracted paragraph text...",
-        "char_count": 28
-      }
-    ]
-  }
-  ```
+**Expected HTTP Contract (`POST /process` or `POST /api/documents/process-pdf` multipart):**
+- Request: `file` (PDF/DOCX/TXT/MD, plus optional `document_id`)
+- Supported Response JSON shapes (automatically normalized by `processor_adapter.py`):
+  - Standard `{ "document_id": "...", "paragraphs": [...] }`
+  - Wrapped `{ "status": "success", "data": { "document_id": "...", "paragraphs": [{ "paragraph_id": "...", "paragraph_index": 1, "page_number": 1, "text": "..." }] } }`
+  *(Note: Non-PDF uploads automatically use the built-in DOCX/TXT/MD pipeline when pointing to a `/process-pdf` endpoint.)*
 
 ---
 

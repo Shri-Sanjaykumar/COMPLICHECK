@@ -50,14 +50,17 @@ class ComplianceOrchestrator:
                 file_path=stored_path,
                 extension=extension,
             )
+            db.query(EvaluationResult).filter_by(document_id=doc.document_id).delete()
+            doc.evaluation_status = "NOT_STARTED"
+            doc.evaluation_error = None
             db.query(DocumentParagraph).filter_by(document_id=doc.document_id).delete()
-            for item in extracted:
+            for idx, item in enumerate(extracted, start=1):
                 p_obj = DocumentParagraph(
                     paragraph_id=item["paragraph_id"],
                     document_id=doc.document_id,
                     organization_id=doc.organization_id,
-                    page_number=item["page_number"],
-                    section_index=item["section_index"],
+                    page_number=item.get("page_number", 1),
+                    section_index=item.get("section_index") or item.get("paragraph_index") or idx,
                     heading_context=item.get("heading_context", "General"),
                     text=item["text"],
                     redacted_text=item.get("redacted_text", item["text"]),

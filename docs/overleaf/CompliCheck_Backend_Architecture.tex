@@ -241,7 +241,7 @@ CompliCheck operates as a decoupled, service-oriented backend API built with Fas
 API Routing Layer & \texttt{app/api/main.py}, \texttt{app/api/routes/*.py} & Exposes secured REST endpoints for Auth, Organizations, Taxonomy, Documents, Knowledge Base, and Audit Logs. \\
 Pipeline Orchestrator & \texttt{app/orchestrator/pipeline.py} & Coordinates extraction, vector indexing, AI classification, rule matching, paragraph evaluation, and background tasks. \\
 Security \& Tenant Guard & \texttt{app/security/*.py} & Password hashing, HS256 JWT, RBAC, brute-force rate limiting, upload validation, Indian PII redaction, and security headers. \\
-Document Processing & \texttt{app/processing/*.py} & Extracts text cleanly with page numbers, optional OCR fallback, heading-aware paragraph splitting, and deterministic IDs. \\
+Document Processing & \texttt{app/processing/*.py} & Extracts text blocks via PyMuPDF/DOCX with page numbers, OCR fallback, heading-aware splitting, and deterministic IDs. \\
 Vector Store \& KB & \texttt{app/vectordb/*.py} & Computes 256-dim L2-normalized hybrid embeddings and executes category/domain-filtered cosine similarity rule search. \\
 Service Adapters & \texttt{app/integrations/*.py} & Loads Excel master taxonomy/rules and bridges local engines or external HTTP microservices cleanly. \\
 Database \& Migrations & \texttt{app/models.py}, \texttt{alembic/versions/*} & 18 normalized relational/vector tables, Alembic schema migrations, and PostgreSQL + \texttt{pgvector} DDL. \\

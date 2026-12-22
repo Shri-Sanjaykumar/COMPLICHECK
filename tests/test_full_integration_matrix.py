@@ -184,3 +184,107 @@ def test_soft_deleted_document_hidden_and_external_http_adapters_work(client):
     d = client.delete(f"/api/v1/documents/{doc_id}", headers=h)
     assert d.status_code == 200
     assert client.get(f"/api/v1/documents/{doc_id}", headers=h).status_code == 404
+
+
+def test_practical_edge_cases_across_uploads_mime_tags_reprocess_and_external_pdf_contract(client):
+    r = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "practical.edge@fin.in",
+            "full_name": "Edge Case User",
+            "password": "StrongPassword#2026",
+            "role": "org_user",
+        },
+    )
+    assert r.status_code == 201
+    h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    org_id = client.post(
+        "/api/v1/organizations",
+        headers=h,
+        json={"name": "Practical Edge NBFC", "industry_category": "NBFC"},
+    ).json()["org_id"]
+
+    # 1. Duplicate domain codes ("GOV,gov") and generic octet-stream MIME on PDF upload
+    pdf_bytes = _build_minimal_pdf_bytes([
+        "Section 1: Governance Charter. Board Risk Management Committee reviews liquidity risk quarterly.",
+        "Section 2: Data Protection. Customer consent and DPDP data retention controls are documented.",
+    ])
+    up = client.post(
+        "/api/v1/documents/upload",
+        headers=h,
+        data={
+            "organization_id": org_id,
+            "upload_mode": "STRUCTURED",
+            "title": "Duplicate Domains & MIME Check",
+            "domain_codes": "GOV,gov, DPP ",
+        },
+        files={"file": ("policy.pdf", pdf_bytes, "application/octet-stream")},
+    )
+    assert up.status_code == 201
+    doc_id = up.json()["document_id"]
+    tag_codes = [t["domain_code"] for t in up.json()["domain_tags"]]
+    assert tag_codes == ["GOV", "DPP"]
+
+    # Inline PDF preview download resolves real application/pdf MIME
+    dl = client.get(f"/api/v1/documents/{doc_id}/download?disposition=inline", headers=h)
+    assert dl.status_code == 200
+    assert dl.headers["content-type"].startswith("application/pdf")
+
+    # 2. Whitespace-only domains rejected cleanly with 400 (not 500), duplicates deduplicated
+    assert client.patch(f"/api/v1/documents/{doc_id}/tags", headers=h, json={"domain_codes": ["   "]}).status_code == 400
+    ok_tag = client.patch(f"/api/v1/documents/{doc_id}/tags", headers=h, json={"domain_codes": ["itc", "ITC", "DPP"]})
+    assert ok_tag.status_code == 200
+    assert [t["domain_code"] for t in ok_tag.json()["domain_tags"]] == ["ITC", "DPP"]
+
+    # 3. Evaluate -> Reprocess clears stale EvaluationResult and resets status cleanly
+    ev = client.post(f"/api/v1/documents/{doc_id}/evaluate", headers=h, json={"top_k_rules": 3})
+    assert ev.status_code == 200
+    assert ev.json()["total_findings"] >= 1
+    rep = client.post(f"/api/v1/documents/{doc_id}/reprocess", headers=h)
+    assert rep.status_code == 200
+    assert rep.json()["evaluation_status"] == "NOT_STARTED"
+    assert client.get(f"/api/v1/documents/{doc_id}/evaluation", headers=h).json()["total_findings"] == 0
+
+    # 4. External /api/documents/process-pdf contract (data.paragraphs wrapper + paragraph_index) + non-PDF fallback
+    class _ExtPdfResp:
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return {
+                "status": "success",
+                "message": "PDF processed successfully.",
+                "data": {
+                    "document_id": "ext-1",
+                    "total_pages": 1,
+                    "total_paragraphs": 2,
+                    "paragraphs": [
+                        {"paragraph_id": "EXT-V1", "paragraph_index": 1, "page_number": 1, "text": "CERT-In incident reporting within 6 hours."},
+                        {"paragraph_id": "EXT-V2", "paragraph_index": 2, "page_number": 1, "text": "Customer PAN ABCDE1234F masked cleanly."},
+                    ],
+                },
+            }
+
+    with patch.object(settings, "processor_service_url", "http://mock-processor:8001/api/documents/process-pdf"), \
+         patch("httpx.post", return_value=_ExtPdfResp()):
+        up_ext_pdf = client.post(
+            "/api/v1/documents/upload",
+            headers=h,
+            data={"organization_id": org_id, "upload_mode": "GENERIC", "title": "Ext PDF Contract"},
+            files={"file": ("ext.pdf", pdf_bytes, "application/pdf")},
+        )
+        assert up_ext_pdf.status_code == 201
+        ext_doc_id = up_ext_pdf.json()["document_id"]
+        assert up_ext_pdf.json()["processing_status"] == "COMPLETED"
+        assert up_ext_pdf.json()["section_count"] == 2
+
+        # Uploading .txt while processor_service_url ends with /process-pdf seamlessly uses built-in .txt pipeline
+        up_ext_txt = client.post(
+            "/api/v1/documents/upload",
+            headers=h,
+            data={"organization_id": org_id, "upload_mode": "GENERIC", "title": "Ext TXT Fallback"},
+            files={"file": ("fallback.txt", b"Explicit consent policy and audit log.", "text/plain")},
+        )
+        assert up_ext_txt.status_code == 201
+        assert up_ext_txt.json()["processing_status"] == "COMPLETED"
+
+    assert client.delete(f"/api/v1/documents/{ext_doc_id}", headers=h).status_code == 200

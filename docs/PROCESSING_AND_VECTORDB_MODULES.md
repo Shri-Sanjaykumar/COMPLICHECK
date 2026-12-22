@@ -7,7 +7,7 @@
 
 ### Components
 - **`app/processing/pipeline.py` (`process_document_file`):**
-  - **PDF Extraction (`pypdf`):** Extracts text page-by-page, preserves exact `page_number`, and raises explicit exceptions for password-protected (`EncryptedPDFError`) or malformed (`CorruptedDocumentError`) files.
+  - **PDF Extraction (`PyMuPDF` primary + `pypdf` fallback):** Extracts reading-order visual text blocks (`page.get_text("blocks", sort=True)`), excludes image blocks, preserves exact 1-based `page_number` and heading continuity across blocks, and raises explicit errors for password-protected (`EncryptedPDFError`), zero-page, or malformed (`CorruptedDocumentError`) files.
   - **OCR Support (`app/processing/ocr.py`):** Detects blank/image-only PDF pages (`len(text) < 15`) and invokes `pytesseract` + `pdf2image` when installed; raises `ScannedPDFRequiresOCRError` if a scanned document cannot be parsed without OCR.
   - **DOCX Extraction (`python-docx`):** Extracts paragraphs with `Heading` style context plus structured table rows (`Table Extract`).
   - **PII Redaction Hook (`app/security/pii_redactor.py`):** Generates `redacted_text` alongside `text` so raw Aadhaar/PAN/IFSC/phone/email values never leak into AI prompts or embeddings.
