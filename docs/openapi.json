@@ -1376,6 +1376,61 @@
         }
       }
     },
+    "/api/v1/documents/{document_id}/evaluations/{evaluation_id}/trace": {
+      "get": {
+        "tags": [
+          "Documents & Evaluation"
+        ],
+        "summary": "Trace Evaluation Finding",
+        "description": "End-to-end provenance trace: Document -> Page -> Paragraph -> Quote Verification -> Retrieval Log -> Regulatory Rule & Clause Text.",
+        "operationId": "trace_evaluation_finding_api_v1_documents__document_id__evaluations__evaluation_id__trace_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Document Id"
+            }
+          },
+          {
+            "name": "evaluation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Evaluation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/documents/{document_id}/evaluations/{evaluation_id}/review": {
       "patch": {
         "tags": [
@@ -1504,7 +1559,7 @@
           "Knowledge Base & Vector Search"
         ],
         "summary": "Search Rules Vector",
-        "description": "Semantic + metadata hybrid vector search returning traceable rules for AI Evaluation & UI.",
+        "description": "Semantic + BM25 + RRF (k=60) hybrid search returning traceable rules and logging retrieval audit trail.",
         "operationId": "search_rules_vector_api_v1_kb_rules_search_post",
         "requestBody": {
           "content": {
@@ -1666,6 +1721,71 @@
             "HTTPBearer": []
           }
         ]
+      }
+    },
+    "/api/v1/kb/retrieval-logs": {
+      "get": {
+        "tags": [
+          "Knowledge Base & Vector Search"
+        ],
+        "summary": "List Retrieval Logs",
+        "description": "Audit trail of hybrid vector/BM25 retrieval runs.",
+        "operationId": "list_retrieval_logs_api_v1_kb_retrieval_logs_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Organization Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/audit-logs": {
@@ -2663,6 +2783,12 @@
             "minimum": 1.0,
             "title": "Top K",
             "default": 5
+          },
+          "mode": {
+            "type": "string",
+            "pattern": "^(hybrid|dense|sparse)$",
+            "title": "Mode",
+            "default": "hybrid"
           }
         },
         "type": "object",

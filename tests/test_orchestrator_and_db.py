@@ -133,6 +133,7 @@ def test_alembic_initial_migration_creates_all_expected_tables(tmp_path: Path):
         "rule_embeddings",
         "paragraph_embeddings",
         "evaluation_results",
+        "retrieval_logs",
         "audit_logs",
         "alembic_version",
     }

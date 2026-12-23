@@ -59,18 +59,18 @@ def suggest_document_classification(
     sample_text = "\n".join(p.redacted_text for p in paragraphs[:10])
     if settings.ai_service_url:
         try:
-            resp = httpx.post(
-                settings.ai_service_url.rstrip("/") + "/classify",
-                json={
-                    "document_id": document.document_id,
-                    "filename": document.original_filename,
-                    "title": document.title,
-                    "custom_description": document.custom_description,
-                    "industry_category": document.industry_category,
-                    "text": sample_text[:12000],
-                },
-                timeout=30.0,
-            )
+            with httpx.Client(timeout=30.0, trust_env=False) as client:
+                resp = client.post(
+                    settings.ai_service_url.rstrip("/") + "/classify",
+                    json={
+                        "document_id": document.document_id,
+                        "filename": document.original_filename,
+                        "title": document.title,
+                        "custom_description": document.custom_description,
+                        "industry_category": document.industry_category,
+                        "text": sample_text[:12000],
+                    },
+                )
             resp.raise_for_status()
             return resp.json()
         except httpx.HTTPError as exc:
@@ -116,13 +116,15 @@ def suggest_document_classification(
 def _match_rules_for_document(
     db: Session,
     *,
+    organization_id: Optional[str],
+    document_id: Optional[str],
     industry_category: str,
     domain_codes: List[str],
     paragraph_text: str,
     document_type_name: Optional[str],
     top_k: int,
 ) -> List[Dict[str, Any]]:
-    """Delegate rule retrieval to the Vector Store semantic_rule_search engine."""
+    """Delegate rule retrieval to the Hybrid Vector + BM25 + RRF engine."""
     return semantic_rule_search(
         db,
         query_text=paragraph_text,
@@ -130,7 +132,28 @@ def _match_rules_for_document(
         domain_codes=domain_codes,
         document_type_name=document_type_name,
         top_k=top_k,
+        organization_id=organization_id,
+        document_id=document_id,
+        log_retrieval=True,
     )
+
+
+def _extract_verified_quote(paragraph_text: str, rule_description: str, max_len: int = 260) -> tuple[str, bool]:
+    """Select the most relevant verbatim sentence/excerpt from paragraph text and verify containment."""
+    raw = (paragraph_text or "").strip()
+    if not raw:
+        return "", False
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", raw) if s.strip()]
+    if not sentences:
+        quote = raw[:max_len]
+        return quote, (quote in raw)
+    rule_words = set(re.findall(r"[a-z0-9]{4,}", (rule_description or "").lower()))
+    best = max(
+        sentences,
+        key=lambda s: len(set(re.findall(r"[a-z0-9]{4,}", s.lower())) & rule_words),
+    )
+    quote = best[:max_len]
+    return quote, (quote in raw)
 
 
 def evaluate_document_paragraphs(
@@ -144,25 +167,25 @@ def evaluate_document_paragraphs(
     """Part 2 & Part 3 Contract: Retrieve rules and emit traceable paragraph-level JSON findings."""
     if settings.ai_service_url:
         try:
-            resp = httpx.post(
-                settings.ai_service_url.rstrip("/") + "/evaluate",
-                json={
-                    "document_id": document.document_id,
-                    "organization_id": document.organization_id,
-                    "industry_category": document.industry_category,
-                    "domains": domain_codes,
-                    "top_k_rules": top_k_rules,
-                    "paragraphs": [
-                        {
-                            "paragraph_id": p.paragraph_id,
-                            "page_number": p.page_number,
-                            "text": p.redacted_text,
-                        }
-                        for p in paragraphs
-                    ],
-                },
-                timeout=60.0,
-            )
+            with httpx.Client(timeout=60.0, trust_env=False) as client:
+                resp = client.post(
+                    settings.ai_service_url.rstrip("/") + "/evaluate",
+                    json={
+                        "document_id": document.document_id,
+                        "organization_id": document.organization_id,
+                        "industry_category": document.industry_category,
+                        "domains": domain_codes,
+                        "top_k_rules": top_k_rules,
+                        "paragraphs": [
+                            {
+                                "paragraph_id": p.paragraph_id,
+                                "page_number": p.page_number,
+                                "text": p.redacted_text,
+                            }
+                            for p in paragraphs
+                        ],
+                    },
+                )
             resp.raise_for_status()
             return resp.json().get("findings", [])
         except httpx.HTTPError as exc:
@@ -177,6 +200,8 @@ def evaluate_document_paragraphs(
     for p in paragraphs:
         matches = _match_rules_for_document(
             db,
+            organization_id=document.organization_id,
+            document_id=document.document_id,
             industry_category=document.industry_category,
             domain_codes=domain_codes,
             paragraph_text=p.redacted_text,
@@ -184,6 +209,7 @@ def evaluate_document_paragraphs(
             top_k=top_k_rules,
         )
         if not matches:
+            eq, qv = _extract_verified_quote(p.text, "")
             findings.append(
                 {
                     "evaluation_id": f"EVL-{uuid.uuid4().hex[:10].upper()}",
@@ -197,6 +223,9 @@ def evaluate_document_paragraphs(
                     ),
                     "source_reference": "N/A",
                     "official_source_url": None,
+                    "retrieval_log_id": None,
+                    "evidence_quote": eq,
+                    "quote_verified": qv,
                     "confidence": 0.5,
                     "human_review_required": True,
                 }
@@ -206,6 +235,7 @@ def evaluate_document_paragraphs(
         has_breach = _text_has_unnegated_breach(p.redacted_text)
         for m in matches[:3]:
             rule = m["rule_obj"]
+            eq, qv = _extract_verified_quote(p.text, rule.rule_description)
             req_cls = (rule.requirement_classification or "").lower()
             rev_status = (rule.human_review_status or "").lower()
             if has_breach:
@@ -256,6 +286,9 @@ def evaluate_document_paragraphs(
                     "explanation": explanation,
                     "source_reference": f"{rule.source_document} — {rule.clause_reference}",
                     "official_source_url": rule.official_source_url,
+                    "retrieval_log_id": m.get("retrieval_log_id"),
+                    "evidence_quote": eq,
+                    "quote_verified": qv,
                     "confidence": conf,
                     "human_review_required": review_req,
                 }

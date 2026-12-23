@@ -307,7 +307,7 @@ All document lifecycle stages run through \texttt{ComplianceOrchestrator} in \te
 
 The persistence tier uses a dual-compatible SQLAlchemy 2.0 ORM architecture that runs locally on SQLite (with WAL mode and foreign-key enforcement) and scales directly to PostgreSQL 16 with \texttt{pgvector} via \texttt{docker-compose.yml}, Alembic migration \texttt{0001\_initial\_initial\_schema.py}, and \texttt{db/postgres\_schema.sql}.
 
-\subsection{Complete 18-Table Normalized Schema}
+\subsection{Complete 19-Table Normalized Schema}
 \begin{longtable}{@{}p{4.6cm} p{3.1cm} p{8.1cm}@{}}
 \toprule
 \textbf{Table Name} & \textbf{Subdomain} & \textbf{Purpose \& Key Columns} \\
@@ -333,7 +333,8 @@ The persistence tier uses a dual-compatible SQLAlchemy 2.0 ORM architecture that
 \texttt{rule\_ambiguity\_logs} & Knowledge Base & 32 tracked regulatory ambiguity items requiring human compliance clarification. \\
 \texttt{rule\_embeddings} & Vector Store & 256-dim dense semantic vectors per master rule for cosine similarity search. \\
 \texttt{paragraph\_embeddings} & Vector Store & Tenant-scoped 256-dim embeddings per extracted document paragraph. \\
-\texttt{evaluation\_results} & Compliance Output & Traceable findings (\texttt{evaluation\_id}, \texttt{rule\_id}, 4-state status, confidence, reviewer notes). \\
+\texttt{evaluation\_results} & Compliance Output & Traceable findings (\texttt{evaluation\_id}, \texttt{rule\_id}, \texttt{evidence\_quote}, \texttt{quote\_verified}, \texttt{retrieval\_log\_id}, 4-state status). \\
+\texttt{retrieval\_logs} & Vector Audit & Append-only audit log of every Dense/BM25/RRF rule search query, filters, rankings, and dropped hits. \\
 \texttt{audit\_logs} & Security & Immutable append-only audit log of authentication, uploads, reviews, and security blocks. \\
 \bottomrule
 \end{longtable}
@@ -377,14 +378,16 @@ On application startup, \texttt{app/integrations/seed\_loader.py} reads the bund
 \texttt{POST} & \texttt{/api/v1/documents/\{id\}/evaluate} & Tenant-Scoped & Runs rule retrieval \& paragraph-level evaluation. \\
 \texttt{POST} & \texttt{/api/v1/documents/\{id\}/orchestrate} & Tenant-Scoped & Executes full orchestrator pipeline end-to-end. \\
 \texttt{GET} & \texttt{/api/v1/documents/\{id\}/status} & Tenant-Scoped & Polls processing, classification \& evaluation statuses. \\
-\texttt{GET} & \texttt{/api/v1/documents/\{id\}/evaluation} & Tenant-Scoped & Fetches paragraph-level findings \& 4-state counts. \\
+\texttt{GET} & \texttt{/api/v1/documents/\{id\}/evaluation} & Tenant-Scoped & Fetches paragraph-level findings, quotes \& 4-state counts. \\
+\texttt{GET} & \texttt{/api/v1/documents/\{id\}/evaluations/\{ev\}/trace} & Tenant-Scoped & Full provenance trace + verbatim clause text + retrieval log. \\
 \texttt{PATCH} & \texttt{/api/v1/documents/\{id\}/evaluations/\{ev\}/review} & \texttt{reviewer}/\texttt{admin} & Human compliance sign-off \& override tracking. \\
 \texttt{GET} & \texttt{/api/v1/documents/\{id\}/evaluation/export} & Tenant-Scoped & Downloads audit report in CSV or JSON format. \\
 \texttt{GET} & \texttt{/api/v1/documents/\{id\}/download} & Tenant-Scoped & Path-traversal-safe inline preview or download. \\
-\texttt{POST} & \texttt{/api/v1/kb/rules/search} & Public & Hybrid semantic + metadata vector rule search. \\
+\texttt{POST} & \texttt{/api/v1/kb/rules/search} & Public & Hybrid Dense + BM25 + RRF (\texttt{k=60}) rule search. \\
 \texttt{GET} & \texttt{/api/v1/kb/sources} & Public & Lists all 36 regulatory sources. \\
-\texttt{GET} & \texttt{/api/v1/kb/rules/\{rule\_id\}} & Public & Full rule traceability, applicability \& evidence mappings. \\
+\texttt{GET} & \texttt{/api/v1/kb/rules/\{rule\_id\}} & Public & Full rule traceability, clause text, applicability \& evidence mappings. \\
 \texttt{GET} & \texttt{/api/v1/kb/ambiguities} & Public & Lists flagged regulatory ambiguity items. \\
+\texttt{GET} & \texttt{/api/v1/kb/retrieval-logs} & \texttt{admin}/\texttt{reviewer} & Queries stored hybrid vector/BM25 retrieval audit logs. \\
 \texttt{POST} & \texttt{/api/v1/kb/reindex} & \texttt{admin} & Recomputes all rule \& paragraph vector embeddings. \\
 \texttt{GET} & \texttt{/api/v1/audit-logs} & \texttt{admin}/\texttt{reviewer} & Queries immutable platform security \& activity audit trail. \\
 \bottomrule

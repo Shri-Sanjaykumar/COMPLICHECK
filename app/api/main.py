@@ -13,6 +13,7 @@ from app.config import settings
 from app.database import init_db, session_scope
 from app.integrations.seed_loader import seed_taxonomy_and_rules
 from app.security.headers import SecurityHeadersMiddleware
+from app.vectordb.embeddings import get_active_embedder_info
 
 
 @asynccontextmanager
@@ -53,6 +54,8 @@ app.include_router(audit.router)
 
 @app.get("/health", tags=["Health"])
 def healthcheck():
+    emb_model, emb_dim = get_active_embedder_info()
+    backend_tag = "pgvector" if settings.database_url.startswith("postgresql") else "sqlite"
     return {
         "status": "healthy",
         "service": settings.app_name,
@@ -60,7 +63,7 @@ def healthcheck():
         "orchestrator": "ComplianceOrchestrator",
         "database_backend": "sqlite" if settings.database_url.startswith("sqlite") else "postgresql",
         "processor_adapter": "external_http" if settings.processor_service_url else "builtin_document_processor",
-        "vector_db": "pgvector" if settings.database_url.startswith("postgresql") else "sqlite_hybrid_256d",
+        "vector_db": f"{backend_tag}_{emb_model}_{emb_dim}d_bm25_rrf",
         "ai_adapter": "external_http" if settings.ai_service_url else "builtin_rule_grounded_engine",
         "rules_dataset_present": Path(settings.rules_xlsx_path).exists(),
     }

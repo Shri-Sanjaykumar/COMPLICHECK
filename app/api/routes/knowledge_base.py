@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -13,6 +14,7 @@ from app.models import (
     ComplianceRule,
     Document,
     RegulatorySource,
+    RetrievalLog,
     RuleAmbiguityLog,
     RuleApplicabilityCondition,
     RuleEvidenceMapping,
@@ -34,11 +36,12 @@ class VectorRuleSearchRequest(BaseModel):
     domain_codes: Optional[List[str]] = None
     document_type_name: Optional[str] = None
     top_k: int = Field(default=5, ge=1, le=25)
+    mode: str = Field(default="hybrid", pattern="^(hybrid|dense|sparse)$")
 
 
 @router.post("/rules/search")
 def search_rules_vector(payload: VectorRuleSearchRequest, db: Session = Depends(get_db)):
-    """Semantic + metadata hybrid vector search returning traceable rules for AI Evaluation & UI."""
+    """Semantic + BM25 + RRF (k=60) hybrid search returning traceable rules and logging retrieval audit trail."""
     results = semantic_rule_search(
         db,
         query_text=payload.query_text,
@@ -46,9 +49,13 @@ def search_rules_vector(payload: VectorRuleSearchRequest, db: Session = Depends(
         domain_codes=payload.domain_codes,
         document_type_name=payload.document_type_name,
         top_k=payload.top_k,
+        mode=payload.mode,
     )
+    db.commit()
     return {
         "query_preview": payload.query_text[:120],
+        "mode": payload.mode,
+        "retrieval_log_id": results[0]["retrieval_log_id"] if results else None,
         "count": len(results),
         "results": [
             {k: v for k, v in r.items() if k != "rule_obj"}
@@ -96,6 +103,8 @@ def get_rule_full_traceability(rule_id: str, db: Session = Depends(get_db)):
             "regulatory_authority": rule.regulatory_authority,
             "source_document": rule.source_document,
             "clause_reference": rule.clause_reference,
+            "clause_text": rule.clause_text,
+            "interpretation_note": rule.interpretation_note,
             "applicability_conditions": rule.applicability_conditions,
             "expected_evidence": rule.expected_evidence,
             "evaluation_type": rule.evaluation_type,
@@ -174,3 +183,33 @@ def reindex_vector_database(
         "rules_indexed": rules_cnt,
         "paragraphs_indexed": paras_cnt,
     }
+
+
+@router.get("/retrieval-logs")
+def list_retrieval_logs(
+    organization_id: Optional[str] = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    _user: User = Depends(require_roles("admin", "reviewer")),
+    db: Session = Depends(get_db),
+):
+    """Audit trail of hybrid vector/BM25 retrieval runs."""
+    q = db.query(RetrievalLog)
+    if organization_id:
+        q = q.filter_by(organization_id=organization_id)
+    rows = q.order_by(RetrievalLog.id.desc()).limit(limit).all()
+    return [
+        {
+            "log_id": r.log_id,
+            "organization_id": r.organization_id,
+            "document_id": r.document_id,
+            "operation": r.operation,
+            "mode": r.mode,
+            "query_sha256": r.query_sha256,
+            "query_length": r.query_length,
+            "filters": json.loads(r.filters_json or "{}"),
+            "results": json.loads(r.results_json or "[]"),
+            "dropped": json.loads(r.dropped_json or "[]"),
+            "created_at": r.created_at.isoformat(),
+        }
+        for r in rows
+    ]

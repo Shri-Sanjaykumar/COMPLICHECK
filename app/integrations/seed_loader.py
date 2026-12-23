@@ -219,6 +219,20 @@ def seed_taxonomy_and_rules(db: Session) -> Dict[str, int]:
                 )
                 stats["sources"] += 1
 
+        clause_map: Dict[str, Dict[str, str]] = {}
+        if "Clause Extraction" in wb.sheetnames:
+            ws_ce = wb["Clause Extraction"]
+            rows_ce = [r for r in ws_ce.iter_rows(values_only=True) if any(v is not None for v in r)]
+            h_ce = [str(h).strip() if h is not None else "" for h in rows_ce[0]]
+            for r in rows_ce[1:]:
+                d = {h_ce[i]: (str(r[i]).strip() if i < len(r) and r[i] is not None else "") for i in range(len(h_ce))}
+                rid = d.get("Rule ID", "")
+                if rid:
+                    clause_map[rid] = {
+                        "clause_text": d.get("Original Clause Text (verbatim from official source)", ""),
+                        "interpretation_note": d.get("Interpretation / Applicability Note", ""),
+                    }
+
         if "Master Compliance Rules" in wb.sheetnames:
             ws = wb["Master Compliance Rules"]
             rows = [r for r in ws.iter_rows(values_only=True) if any(v is not None for v in r)]
@@ -228,6 +242,7 @@ def seed_taxonomy_and_rules(db: Session) -> Dict[str, int]:
                 rid = d.get("Rule ID", "")
                 if not rid:
                     continue
+                ce = clause_map.get(rid, {})
                 existing_rule = db.query(ComplianceRule).filter_by(rule_id=rid).first()
                 if existing_rule:
                     existing_rule.human_review_status = d.get("Human Review Status", "")
@@ -236,6 +251,10 @@ def seed_taxonomy_and_rules(db: Session) -> Dict[str, int]:
                     existing_rule.effective_date = d.get("Effective Date", "")
                     existing_rule.research_verification_status = d.get("Research Verification Status", "")
                     existing_rule.assessment_limitation = d.get("Assessment Limitation", "")
+                    if ce.get("clause_text"):
+                        existing_rule.clause_text = ce["clause_text"]
+                    if ce.get("interpretation_note"):
+                        existing_rule.interpretation_note = ce["interpretation_note"]
                     continue
                 db.add(
                     ComplianceRule(
@@ -246,6 +265,8 @@ def seed_taxonomy_and_rules(db: Session) -> Dict[str, int]:
                         regulatory_authority=d.get("Regulatory Authority", ""),
                         source_document=d.get("Source Document", ""),
                         clause_reference=d.get("Clause/Reference", ""),
+                        clause_text=ce.get("clause_text", ""),
+                        interpretation_note=ce.get("interpretation_note", ""),
                         applicability_conditions=d.get("Applicability Conditions", ""),
                         relevant_document_types=d.get("Relevant Document Types", ""),
                         expected_evidence=d.get("Expected Evidence", ""),

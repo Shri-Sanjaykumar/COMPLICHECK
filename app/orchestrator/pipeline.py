@@ -143,20 +143,28 @@ class ComplianceOrchestrator:
                 domain_codes=domain_codes,
                 top_k_rules=top_k_rules,
             )
+            para_map = {p.paragraph_id: p.text for p in doc.paragraphs}
             db.query(EvaluationResult).filter_by(document_id=doc.document_id).delete()
             for f in findings:
+                eq = f.get("evidence_quote")
+                pid = f["paragraph_id"]
+                p_txt = para_map.get(pid, "")
+                qv = bool(eq and p_txt and eq in p_txt)
                 db.add(
                     EvaluationResult(
                         evaluation_id=f["evaluation_id"],
                         document_id=doc.document_id,
                         organization_id=doc.organization_id,
-                        paragraph_id=f["paragraph_id"],
+                        paragraph_id=pid,
                         page_number=f["page_number"],
                         rule_id=f["rule_id"],
                         compliance_status=f["compliance_status"],
                         explanation=f["explanation"],
                         source_reference=f.get("source_reference"),
                         official_source_url=f.get("official_source_url"),
+                        retrieval_log_id=f.get("retrieval_log_id"),
+                        evidence_quote=eq,
+                        quote_verified=qv,
                         confidence=f.get("confidence", 0.8),
                         human_review_required=bool(f.get("human_review_required", False)),
                     )

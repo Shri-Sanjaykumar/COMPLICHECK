@@ -76,12 +76,11 @@ def extract_paragraphs_for_document(
             else f"{base_url}/process"
         )
         try:
-            with open(file_path, "rb") as f:
-                resp = httpx.post(
+            with open(file_path, "rb") as f, httpx.Client(timeout=30.0, trust_env=False) as client:
+                resp = client.post(
                     target_url,
                     data={"document_id": document_id},
                     files={"file": (file_path.name, f)},
-                    timeout=30.0,
                 )
             resp.raise_for_status()
             return _normalize_external_paragraphs(document_id, resp.json())

@@ -53,3 +53,64 @@ def test_validated_v1_1_classification_fields_and_flagging(client):
     dpp_detail = client.get("/api/v1/kb/rules/CR-GEN-DPP-001").json()
     assert dpp_detail["rule"]["requirement_classification"] == "Uncertain / Flagged for Verification"
     assert dpp_detail["rule"]["validation_date"] == "18-Dec-2026"
+    assert dpp_detail["rule"]["clause_text"]
+
+
+def test_hybrid_bm25_rrf_modes_retrieval_logs_and_evaluation_trace(client):
+    # Test dense, sparse (BM25), and hybrid RRF modes directly
+    for mode in ("hybrid", "dense", "sparse"):
+        sr = client.post(
+            "/api/v1/kb/rules/search",
+            json={
+                "query_text": "Cyber incident reporting to CERT-In within 6 hours and SIEM logs",
+                "industry_category": "NBFC",
+                "domain_codes": ["ITC"],
+                "top_k": 3,
+                "mode": mode,
+            },
+        )
+        assert sr.status_code == 200
+        body = sr.json()
+        assert body["mode"] == mode
+        assert body["retrieval_log_id"].startswith("RTV-")
+        assert body["count"] >= 1
+        assert "rrf_score" in body["results"][0]
+        assert "bm25_score" in body["results"][0]
+        assert body["results"][0]["clause_text"]
+
+    # Register user, create org, upload document, orchestrate, and trace evaluation end-to-end
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "trace.verify@nbfc.in",
+            "full_name": "Trace Verifier",
+            "password": "StrongPassword#2026",
+            "role": "org_user",
+        },
+    )
+    assert reg.status_code == 201
+    h = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+    oid = client.post("/api/v1/organizations", headers=h, json={"name": "Trace NBFC", "industry_category": "NBFC"}).json()["org_id"]
+    up = client.post(
+        "/api/v1/documents/upload",
+        headers=h,
+        data={"organization_id": oid, "upload_mode": "STRUCTURED", "title": "Cyber Charter", "domain_codes": "ITC"},
+        files={"file": ("cyber.txt", b"Cyber incident reporting to CERT-In within 6 hours is enforced.", "text/plain")},
+    )
+    assert up.status_code == 201
+    doc_id = up.json()["document_id"]
+
+    ev = client.post(f"/api/v1/documents/{doc_id}/evaluate", headers=h, json={"top_k_rules": 3})
+    assert ev.status_code == 200
+    finding = ev.json()["findings"][0]
+    assert finding["retrieval_log_id"]
+    assert finding["quote_verified"] is True
+    assert finding["evidence_quote"]
+
+    tr = client.get(f"/api/v1/documents/{doc_id}/evaluations/{finding['evaluation_id']}/trace", headers=h)
+    assert tr.status_code == 200
+    trace = tr.json()
+    assert trace["evaluation"]["quote_verified"] is True
+    assert trace["paragraph"]["text"]
+    assert trace["rule"]["clause_text"]
+    assert trace["retrieval_log"]["log_id"] == finding["retrieval_log_id"]

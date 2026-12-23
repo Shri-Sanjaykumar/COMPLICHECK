@@ -18,10 +18,14 @@ from app.config import settings
 from app.database import get_db
 from app.integrations.ai_adapter import suggest_document_classification
 from app.models import (
+    ComplianceRule,
     Document,
     DocumentDomainTag,
+    DocumentParagraph,
     EvaluationResult,
     Organization,
+    RegulatorySource,
+    RetrievalLog,
     User,
 )
 from app.orchestrator import (
@@ -640,6 +644,9 @@ def get_document_evaluation(
                 "explanation": r.explanation,
                 "source_reference": r.source_reference,
                 "official_source_url": r.official_source_url,
+                "retrieval_log_id": r.retrieval_log_id,
+                "evidence_quote": r.evidence_quote,
+                "quote_verified": r.quote_verified,
                 "confidence": r.confidence,
                 "human_review_required": r.human_review_required,
                 "reviewed_by": r.reviewed_by,
@@ -648,6 +655,99 @@ def get_document_evaluation(
             }
             for r in results
         ],
+    }
+
+
+@router.get("/{document_id}/evaluations/{evaluation_id}/trace")
+def trace_evaluation_finding(
+    document_id: str,
+    evaluation_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """End-to-end provenance trace: Document -> Page -> Paragraph -> Quote Verification -> Retrieval Log -> Regulatory Rule & Clause Text."""
+    doc = db.query(Document).filter_by(document_id=document_id, is_deleted=False).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    enforce_org_access(db, user=user, target_org_id=doc.organization_id, resource_type="EvaluationTrace", resource_id=evaluation_id)
+
+    finding = db.query(EvaluationResult).filter_by(document_id=document_id, evaluation_id=evaluation_id).first()
+    if not finding:
+        raise HTTPException(status_code=404, detail="Evaluation finding not found")
+
+    para = db.query(DocumentParagraph).filter_by(paragraph_id=finding.paragraph_id).first()
+    rule = db.query(ComplianceRule).filter_by(rule_id=finding.rule_id).first()
+    reg_source = (
+        db.query(RegulatorySource).filter_by(regulatory_source_id=rule.regulatory_source_id).first()
+        if rule and rule.regulatory_source_id
+        else None
+    )
+    ret_log = (
+        db.query(RetrievalLog).filter_by(log_id=finding.retrieval_log_id).first()
+        if finding.retrieval_log_id
+        else None
+    )
+
+    return {
+        "evaluation": {
+            "evaluation_id": finding.evaluation_id,
+            "compliance_status": finding.compliance_status,
+            "explanation": finding.explanation,
+            "confidence": finding.confidence,
+            "human_review_required": finding.human_review_required,
+            "evidence_quote": finding.evidence_quote,
+            "quote_verified": bool(finding.quote_verified),
+            "reviewed_by": finding.reviewed_by,
+            "reviewed_at": finding.reviewed_at.isoformat() if finding.reviewed_at else None,
+            "reviewer_notes": finding.reviewer_notes,
+        },
+        "document": {
+            "document_id": doc.document_id,
+            "organization_id": doc.organization_id,
+            "title": doc.title,
+            "original_filename": doc.original_filename,
+            "sha256_hash": doc.sha256_hash,
+            "upload_mode": doc.upload_mode,
+        },
+        "paragraph": (
+            {
+                "paragraph_id": para.paragraph_id,
+                "page_number": para.page_number,
+                "section_index": para.section_index,
+                "heading_context": para.heading_context,
+                "text": para.text,
+            }
+            if para
+            else None
+        ),
+        "rule": (
+            {
+                "rule_id": rule.rule_id,
+                "compliance_domain": rule.compliance_domain,
+                "rule_description": rule.rule_description,
+                "clause_reference": rule.clause_reference,
+                "clause_text": rule.clause_text,
+                "interpretation_note": rule.interpretation_note,
+                "source_document": rule.source_document,
+                "official_source_url": rule.official_source_url,
+                "requirement_classification": rule.requirement_classification,
+                "validation_date": rule.validation_date,
+                "regulatory_authority": reg_source.regulatory_authority if reg_source else rule.regulatory_authority,
+            }
+            if rule
+            else None
+        ),
+        "retrieval_log": (
+            {
+                "log_id": ret_log.log_id,
+                "mode": ret_log.mode,
+                "filters": json.loads(ret_log.filters_json or "{}"),
+                "results": json.loads(ret_log.results_json or "[]"),
+                "dropped": json.loads(ret_log.dropped_json or "[]"),
+            }
+            if ret_log
+            else None
+        ),
     }
 
 

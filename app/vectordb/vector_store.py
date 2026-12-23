@@ -1,9 +1,10 @@
-"""Vector Database Indexing & Hybrid Metadata + Semantic Rule Retrieval Engine."""
+"""Vector Database Indexing & Hybrid Dense + BM25 + RRF (k=60) Rule Retrieval Engine."""
 
 from __future__ import annotations
 
+import hashlib
 import json
-import re
+import uuid
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
@@ -12,16 +13,17 @@ from app.models import (
     ComplianceRule,
     DocumentParagraph,
     ParagraphEmbedding,
+    RetrievalLog,
     RuleApplicabilityCondition,
     RuleEmbedding,
     RuleEvidenceMapping,
 )
 from app.vectordb.embeddings import (
-    EMBEDDING_DIM,
-    EMBEDDING_MODEL_NAME,
     compute_embedding,
     cosine_similarity,
+    get_active_embedder_info,
 )
+from app.vectordb.sparse import RRF_K, bm25_scores, reciprocal_rank_fusion
 
 _DOMAIN_CODE_WORDS: Dict[str, List[str]] = {
     "GOV": ["governance"],
@@ -46,20 +48,21 @@ _DOMAIN_CODE_WORDS: Dict[str, List[str]] = {
 def _build_rule_index_text(rule: ComplianceRule) -> str:
     return (
         f"{rule.rule_id} | {rule.compliance_domain} | {rule.rule_description} | "
-        f"{rule.clause_reference or ''} | {rule.relevant_document_types or ''} | {rule.expected_evidence or ''}"
+        f"{rule.clause_reference or ''} | {rule.clause_text or ''} | "
+        f"{rule.relevant_document_types or ''} | {rule.expected_evidence or ''}"
     )
 
 
 def index_all_rules(db: Session, force: bool = False) -> int:
     """Generate and persist vector embeddings for all ComplianceRule rows."""
+    model_name, dim = get_active_embedder_info()
     rules = db.query(ComplianceRule).all()
-    existing_ids = set()
-    if not force:
-        existing_ids = {r.rule_id for r in db.query(RuleEmbedding.rule_id).all()}
+    existing_map = {r.rule_id: r for r in db.query(RuleEmbedding).all()} if not force else {}
 
     indexed = 0
     for rule in rules:
-        if not force and rule.rule_id in existing_ids:
+        existing = existing_map.get(rule.rule_id)
+        if not force and existing and existing.embedding_model == model_name and existing.dimension == dim:
             continue
         text = _build_rule_index_text(rule)
         vec = compute_embedding(text)
@@ -67,14 +70,14 @@ def index_all_rules(db: Session, force: bool = False) -> int:
         if row:
             row.vector_json = json.dumps(vec)
             row.indexed_text = text
-            row.embedding_model = EMBEDDING_MODEL_NAME
-            row.dimension = EMBEDDING_DIM
+            row.embedding_model = model_name
+            row.dimension = len(vec)
         else:
             db.add(
                 RuleEmbedding(
                     rule_id=rule.rule_id,
-                    embedding_model=EMBEDDING_MODEL_NAME,
-                    dimension=EMBEDDING_DIM,
+                    embedding_model=model_name,
+                    dimension=len(vec),
                     vector_json=json.dumps(vec),
                     indexed_text=text,
                 )
@@ -86,6 +89,7 @@ def index_all_rules(db: Session, force: bool = False) -> int:
 
 def index_document_paragraphs(db: Session, document_id: str) -> int:
     """Embed extracted DocumentParagraphs into ParagraphEmbedding for semantic search."""
+    model_name, _ = get_active_embedder_info()
     paras = db.query(DocumentParagraph).filter_by(document_id=document_id).all()
     db.query(ParagraphEmbedding).filter_by(document_id=document_id).delete()
     count = 0
@@ -96,8 +100,8 @@ def index_document_paragraphs(db: Session, document_id: str) -> int:
                 paragraph_id=p.paragraph_id,
                 document_id=p.document_id,
                 organization_id=p.organization_id,
-                embedding_model=EMBEDDING_MODEL_NAME,
-                dimension=EMBEDDING_DIM,
+                embedding_model=model_name,
+                dimension=len(vec),
                 vector_json=json.dumps(vec),
             )
         )
@@ -114,16 +118,22 @@ def semantic_rule_search(
     domain_codes: Optional[List[str]] = None,
     document_type_name: Optional[str] = None,
     top_k: int = 5,
+    mode: str = "hybrid",
+    organization_id: Optional[str] = None,
+    document_id: Optional[str] = None,
+    log_retrieval: bool = True,
 ) -> List[Dict[str, Any]]:
-    """Hybrid Metadata-Filtered + Vector-Similarity Rule Retrieval retaining Rule ID & source references."""
+    """Hybrid Dense Cosine + Sparse BM25 + RRF (k=60) Rule Retrieval with Traceability Guard & Logging."""
+    if mode not in {"hybrid", "dense", "sparse"}:
+        mode = "hybrid"
+
+    model_name, _ = get_active_embedder_info()
     if db.query(RuleEmbedding).count() == 0:
         index_all_rules(db)
         db.commit()
 
     query_vec = compute_embedding(query_text)
-    query_tokens = set(re.findall(r"[a-z0-9]{3,}", (query_text or "").lower()))
 
-    # Pre-fetch applicability statuses and evidence doc mappings if filters provided
     app_map: Dict[str, str] = {}
     if industry_category:
         cat_norm = industry_category.split("/")[0].strip().lower()
@@ -148,7 +158,9 @@ def semantic_rule_search(
         .all()
     )
 
-    scored: List[Dict[str, Any]] = []
+    candidates: List[tuple[ComplianceRule, RuleEmbedding]] = []
+    dropped: List[Dict[str, Any]] = []
+
     for rule, emb in rules_with_vecs:
         if industry_category:
             cat_key = industry_category.split("/")[0].strip().lower()
@@ -162,20 +174,69 @@ def semantic_rule_search(
             if not any(kw in r_dom for kw in domain_keywords):
                 continue
 
+        # Traceability completeness check
+        missing_trace = [
+            k
+            for k, val in (
+                ("rule_id", rule.rule_id),
+                ("source_document", rule.source_document),
+                ("clause_reference", rule.clause_reference),
+                ("official_source_url", rule.official_source_url),
+            )
+            if not (val and str(val).strip())
+        ]
+        if missing_trace:
+            dropped.append({"rule_id": rule.rule_id, "reason": f"missing traceability fields: {missing_trace}"})
+            continue
+
+        candidates.append((rule, emb))
+
+    # 1. Dense cosine scoring
+    dense_scores: Dict[str, float] = {}
+    for rule, emb in candidates:
         rule_vec = json.loads(emb.vector_json)
-        cos_sim = cosine_similarity(query_vec, rule_vec)
+        if len(rule_vec) != len(query_vec) or emb.embedding_model != model_name:
+            rule_vec = compute_embedding(emb.indexed_text)
+        dense_scores[rule.rule_id] = round(cosine_similarity(query_vec, rule_vec), 6)
 
-        # Mild lexical + document-type boost on top of dense cosine similarity
-        rule_tokens = set(re.findall(r"[a-z0-9]{4,}", emb.indexed_text.lower()))
-        lex_boost = 0.05 * min(4, len(query_tokens & rule_tokens))
-        doc_boost = 0.10 if rule.rule_id in doc_mapped_rules else 0.0
-        final_score = round(cos_sim + lex_boost + doc_boost, 4)
+    # 2. Sparse BM25 scoring
+    bm25_map = bm25_scores(
+        query_text,
+        [(rule.rule_id, emb.indexed_text) for rule, emb in candidates],
+    )
 
-        scored.append(
+    dense_ranked = sorted(dense_scores.keys(), key=lambda rid: (-dense_scores[rid], rid))
+    sparse_ranked = sorted(bm25_map.keys(), key=lambda rid: (-bm25_map[rid], rid))
+
+    rankings: Dict[str, List[str]] = {}
+    if mode in {"hybrid", "dense"}:
+        rankings["dense"] = dense_ranked
+    if mode in {"hybrid", "sparse"}:
+        rankings["sparse"] = sparse_ranked
+
+    fused = reciprocal_rank_fusion(rankings, k=RRF_K)
+    cand_lookup = {rule.rule_id: (rule, emb) for rule, emb in candidates}
+
+    # Combine deterministic RRF + document-type evidence boost
+    ranked_rows: List[Dict[str, Any]] = []
+    for rid, rrf_score, per_list_ranks in fused:
+        rule, _emb = cand_lookup[rid]
+        cos_val = dense_scores.get(rid, 0.0)
+        bm25_val = bm25_map.get(rid, 0.0)
+        doc_boost = 0.005 if rid in doc_mapped_rules else 0.0
+        combined_score = round(rrf_score + doc_boost, 6)
+        # Human-readable similarity_score blends dense cosine + RRF normalization + evidence match
+        display_sim = round(min(0.99, max(0.0, cos_val * 0.70 + min(0.25, bm25_val * 0.03) + (0.08 if doc_boost else 0.0))), 4)
+
+        ranked_rows.append(
             {
                 "rule_id": rule.rule_id,
-                "similarity_score": final_score,
-                "vector_cosine": round(cos_sim, 4),
+                "similarity_score": display_sim,
+                "rrf_score": combined_score,
+                "vector_cosine": round(cos_val, 4),
+                "bm25_score": round(bm25_val, 4),
+                "dense_rank": per_list_ranks.get("dense"),
+                "sparse_rank": per_list_ranks.get("sparse"),
                 "industry_category": rule.industry_category,
                 "compliance_domain": rule.compliance_domain,
                 "applicability_status": app_map.get(rule.rule_id, "Conditional/check"),
@@ -183,15 +244,59 @@ def semantic_rule_search(
                 "regulatory_authority": rule.regulatory_authority,
                 "source_document": rule.source_document,
                 "clause_reference": rule.clause_reference,
+                "clause_text": rule.clause_text,
+                "interpretation_note": rule.interpretation_note,
                 "regulatory_source_id": rule.regulatory_source_id,
                 "official_source_url": rule.official_source_url,
                 "evaluation_type": rule.evaluation_type,
                 "expected_evidence": rule.expected_evidence,
                 "assessment_limitation": rule.assessment_limitation,
                 "human_review_status": rule.human_review_status,
+                "requirement_classification": rule.requirement_classification,
                 "rule_obj": rule,
             }
         )
 
-    scored.sort(key=lambda x: x["similarity_score"], reverse=True)
-    return scored[:top_k]
+    ranked_rows.sort(key=lambda x: (-x["rrf_score"], -x["vector_cosine"], x["rule_id"]))
+    top_hits = ranked_rows[:top_k]
+
+    log_id: Optional[str] = None
+    if log_retrieval:
+        log_id = f"RTV-{uuid.uuid4().hex[:12].upper()}"
+        db.add(
+            RetrievalLog(
+                log_id=log_id,
+                organization_id=organization_id,
+                document_id=document_id,
+                operation="search",
+                query_sha256=hashlib.sha256((query_text or "").encode("utf-8")).hexdigest(),
+                query_length=len(query_text or ""),
+                mode=mode,
+                filters_json=json.dumps(
+                    {
+                        "industry_category": industry_category,
+                        "domain_codes": domain_codes,
+                        "document_type_name": document_type_name,
+                        "top_k": top_k,
+                    }
+                ),
+                results_json=json.dumps(
+                    [
+                        {
+                            "rule_id": h["rule_id"],
+                            "rrf_score": h["rrf_score"],
+                            "dense_rank": h["dense_rank"],
+                            "sparse_rank": h["sparse_rank"],
+                        }
+                        for h in top_hits
+                    ]
+                ),
+                dropped_json=json.dumps(dropped),
+            )
+        )
+        db.flush()
+
+    for h in top_hits:
+        h["retrieval_log_id"] = log_id
+
+    return top_hits

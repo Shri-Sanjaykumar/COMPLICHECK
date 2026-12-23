@@ -4,6 +4,9 @@ External HTTP Microservice Adapter Mocking (Processor & AI Services), Path Trave
 from __future__ import annotations
 
 import io
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
@@ -145,40 +148,53 @@ def test_soft_deleted_document_hidden_and_external_http_adapters_work(client):
         json={"name": "Ext Adapter Fintech", "industry_category": "Fintech"},
     ).json()["org_id"]
 
-    # Mock external Processor + AI HTTP services cleanly
-    class _MockResp:
-        def __init__(self, payload):
-            self._p = payload
-        def raise_for_status(self):
-            return None
-        def json(self):
-            return self._p
+    # Start a real local HTTP microservice on an ephemeral port (no mocked HTTP transport)
+    class _MicroHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            _ = self.rfile.read(length)
+            if self.path == "/process":
+                body = {"paragraphs": [{"paragraph_id": "EXT-P1", "page_number": 1, "section_index": 1, "text": "Processed regulatory paragraph."}]}
+            elif self.path == "/classify":
+                body = {"suggested_category": "Fintech", "suggested_domains": ["PAY"], "suggested_doc_type": "Payment SOP", "confidence": 0.91, "uncertainty_flag": False}
+            elif self.path == "/evaluate":
+                body = {"findings": [{"evaluation_id": "EVL-EXT-1", "paragraph_id": "EXT-P1", "page_number": 1, "rule_id": "CR-FIN-PAY-001", "compliance_status": "COMPLIANT", "explanation": "Evaluated over real TCP HTTP", "source_reference": "PY-01", "confidence": 0.9, "human_review_required": False}]}
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+            raw = json.dumps(body).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+        def log_message(self, format, *args):
+            pass
 
-    def _fake_post(url, **kwargs):
-        if url.endswith("/process"):
-            return _MockResp({"paragraphs": [{"paragraph_id": "EXT-P1", "page_number": 1, "section_index": 1, "text": "Mocked processor text"}]})
-        if url.endswith("/classify"):
-            return _MockResp({"suggested_category": "Fintech", "suggested_domains": ["PAY"], "suggested_doc_type": "Payment SOP", "confidence": 0.91, "uncertainty_flag": False})
-        if url.endswith("/evaluate"):
-            return _MockResp({"findings": [{"evaluation_id": "EVL-EXT-1", "paragraph_id": "EXT-P1", "page_number": 1, "rule_id": "CR-FIN-PAY-001", "compliance_status": "COMPLIANT", "explanation": "Mocked AI finding", "source_reference": "PY-01", "confidence": 0.9, "human_review_required": False}]})
-        raise AssertionError(f"Unexpected URL: {url}")
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _MicroHandler)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        with patch.object(settings, "processor_service_url", base), \
+             patch.object(settings, "ai_service_url", base):
+            up = client.post(
+                "/api/v1/documents/upload",
+                headers=h,
+                data={"organization_id": org_id, "upload_mode": "GENERIC", "title": "External Real TCP Doc"},
+                files={"file": ("real_tcp.txt", b"Hello external pipeline", "text/plain")},
+            )
+            assert up.status_code == 201
+            doc_id = up.json()["document_id"]
+            assert up.json()["ai_classification"]["suggested_doc_type"] == "Payment SOP"
 
-    with patch.object(settings, "processor_service_url", "http://mock-processor:8001"), \
-         patch.object(settings, "ai_service_url", "http://mock-ai-engine:8002"), \
-         patch("httpx.post", side_effect=_fake_post):
-        up = client.post(
-            "/api/v1/documents/upload",
-            headers=h,
-            data={"organization_id": org_id, "upload_mode": "GENERIC", "title": "External Mock Doc"},
-            files={"file": ("mock.txt", b"Hello external pipeline", "text/plain")},
-        )
-        assert up.status_code == 201
-        doc_id = up.json()["document_id"]
-        assert up.json()["ai_classification"]["suggested_doc_type"] == "Payment SOP"
-
-        ev = client.post(f"/api/v1/documents/{doc_id}/evaluate", headers=h, json={"top_k_rules": 3})
-        assert ev.status_code == 200
-        assert ev.json()["findings"][0]["rule_id"] == "CR-FIN-PAY-001"
+            ev = client.post(f"/api/v1/documents/{doc_id}/evaluate", headers=h, json={"top_k_rules": 3})
+            assert ev.status_code == 200
+            assert ev.json()["findings"][0]["rule_id"] == "CR-FIN-PAY-001"
+    finally:
+        srv.shutdown()
+        srv.server_close()
 
     # Soft delete and ensure 404 on subsequent access
     d = client.delete(f"/api/v1/documents/{doc_id}", headers=h)
@@ -245,12 +261,12 @@ def test_practical_edge_cases_across_uploads_mime_tags_reprocess_and_external_pd
     assert rep.json()["evaluation_status"] == "NOT_STARTED"
     assert client.get(f"/api/v1/documents/{doc_id}/evaluation", headers=h).json()["total_findings"] == 0
 
-    # 4. External /api/documents/process-pdf contract (data.paragraphs wrapper + paragraph_index) + non-PDF fallback
-    class _ExtPdfResp:
-        def raise_for_status(self):
-            return None
-        def json(self):
-            return {
+    # 4. External /api/documents/process-pdf contract (data.paragraphs wrapper + paragraph_index) over REAL TCP + non-PDF fallback
+    class _ExtPdfHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            _ = self.rfile.read(length)
+            body = {
                 "status": "success",
                 "message": "PDF processed successfully.",
                 "data": {
@@ -263,28 +279,43 @@ def test_practical_edge_cases_across_uploads_mime_tags_reprocess_and_external_pd
                     ],
                 },
             }
+            raw = json.dumps(body).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+        def log_message(self, format, *args):
+            pass
 
-    with patch.object(settings, "processor_service_url", "http://mock-processor:8001/api/documents/process-pdf"), \
-         patch("httpx.post", return_value=_ExtPdfResp()):
-        up_ext_pdf = client.post(
-            "/api/v1/documents/upload",
-            headers=h,
-            data={"organization_id": org_id, "upload_mode": "GENERIC", "title": "Ext PDF Contract"},
-            files={"file": ("ext.pdf", pdf_bytes, "application/pdf")},
-        )
-        assert up_ext_pdf.status_code == 201
-        ext_doc_id = up_ext_pdf.json()["document_id"]
-        assert up_ext_pdf.json()["processing_status"] == "COMPLETED"
-        assert up_ext_pdf.json()["section_count"] == 2
+    pdf_srv = ThreadingHTTPServer(("127.0.0.1", 0), _ExtPdfHandler)
+    pt = threading.Thread(target=pdf_srv.serve_forever, daemon=True)
+    pt.start()
+    pdf_url = f"http://127.0.0.1:{pdf_srv.server_address[1]}/api/documents/process-pdf"
+    try:
+        with patch.object(settings, "processor_service_url", pdf_url):
+            up_ext_pdf = client.post(
+                "/api/v1/documents/upload",
+                headers=h,
+                data={"organization_id": org_id, "upload_mode": "GENERIC", "title": "Ext PDF Contract"},
+                files={"file": ("ext.pdf", pdf_bytes, "application/pdf")},
+            )
+            assert up_ext_pdf.status_code == 201
+            ext_doc_id = up_ext_pdf.json()["document_id"]
+            assert up_ext_pdf.json()["processing_status"] == "COMPLETED"
+            assert up_ext_pdf.json()["section_count"] == 2
 
-        # Uploading .txt while processor_service_url ends with /process-pdf seamlessly uses built-in .txt pipeline
-        up_ext_txt = client.post(
-            "/api/v1/documents/upload",
-            headers=h,
-            data={"organization_id": org_id, "upload_mode": "GENERIC", "title": "Ext TXT Fallback"},
-            files={"file": ("fallback.txt", b"Explicit consent policy and audit log.", "text/plain")},
-        )
-        assert up_ext_txt.status_code == 201
-        assert up_ext_txt.json()["processing_status"] == "COMPLETED"
+            # Uploading .txt while processor_service_url ends with /process-pdf seamlessly uses built-in .txt pipeline
+            up_ext_txt = client.post(
+                "/api/v1/documents/upload",
+                headers=h,
+                data={"organization_id": org_id, "upload_mode": "GENERIC", "title": "Ext TXT Fallback"},
+                files={"file": ("fallback.txt", b"Explicit consent policy and audit log.", "text/plain")},
+            )
+            assert up_ext_txt.status_code == 201
+            assert up_ext_txt.json()["processing_status"] == "COMPLETED"
+    finally:
+        pdf_srv.shutdown()
+        pdf_srv.server_close()
 
     assert client.delete(f"/api/v1/documents/{ext_doc_id}", headers=h).status_code == 200

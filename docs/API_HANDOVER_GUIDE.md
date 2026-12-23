@@ -399,8 +399,9 @@ const res = await fetch(`${API_BASE}/api/v1/documents/upload`, {
   }
   ```
 - **End-to-End Orchestrator Pipeline:** `POST /api/v1/documents/{document_id}/orchestrate` *(executes extraction, vector indexing, AI classification when needed, rule retrieval, and paragraph evaluation in one call)*
+- **Provenance & Quote Verification Trace:** `GET /api/v1/documents/{document_id}/evaluations/{evaluation_id}/trace` *(returns document hash, paragraph verbatim text, `evidence_quote`, `quote_verified`, `retrieval_log`, and verbatim regulatory `clause_text`)*
 - **Re-Extract Paragraphs (Document Processing Module):** `POST /api/v1/documents/{document_id}/reprocess`
-- **Knowledge Base & Vector Search:** `GET /api/v1/kb/sources`, `POST /api/v1/kb/rules/search`, `GET /api/v1/kb/rules/{rule_id}`, `GET /api/v1/kb/ambiguities`, `POST /api/v1/kb/reindex` (`admin` only)
+- **Knowledge Base & Hybrid Vector/BM25 Search:** `GET /api/v1/kb/sources`, `POST /api/v1/kb/rules/search` (`mode: hybrid|dense|sparse`), `GET /api/v1/kb/rules/{rule_id}`, `GET /api/v1/kb/ambiguities`, `GET /api/v1/kb/retrieval-logs` (`reviewer`/`admin`), `POST /api/v1/kb/reindex` (`admin` only)
 - **Download Audit Report (CSV or JSON):** `GET /api/v1/documents/{document_id}/evaluation/export?format=csv` (or `format=json`)
 
 ### 9B. Fetch Paragraph-Level Results Dashboard

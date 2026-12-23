@@ -250,6 +250,8 @@ class ComplianceRule(Base):
     regulatory_authority: Mapped[Optional[str]] = mapped_column(String(256))
     source_document: Mapped[Optional[str]] = mapped_column(String(512))
     clause_reference: Mapped[Optional[str]] = mapped_column(String(256))
+    clause_text: Mapped[Optional[str]] = mapped_column(Text)
+    interpretation_note: Mapped[Optional[str]] = mapped_column(Text)
     applicability_conditions: Mapped[Optional[str]] = mapped_column(Text)
     relevant_document_types: Mapped[Optional[str]] = mapped_column(Text)
     expected_evidence: Mapped[Optional[str]] = mapped_column(Text)
@@ -363,6 +365,9 @@ class EvaluationResult(Base):
     explanation: Mapped[str] = mapped_column(Text, nullable=False)
     source_reference: Mapped[Optional[str]] = mapped_column(Text)
     official_source_url: Mapped[Optional[str]] = mapped_column(String(1024))
+    retrieval_log_id: Mapped[Optional[str]] = mapped_column(String(64), index=True)
+    evidence_quote: Mapped[Optional[str]] = mapped_column(Text)
+    quote_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     confidence: Mapped[float] = mapped_column(Float, default=0.85)
     human_review_required: Mapped[bool] = mapped_column(Boolean, default=False)
     reviewed_by: Mapped[Optional[str]] = mapped_column(String(128))
@@ -371,6 +376,24 @@ class EvaluationResult(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     document: Mapped["Document"] = relationship(back_populates="evaluations")
+
+
+class RetrievalLog(Base):
+    """Audit trail for every hybrid vector/BM25 regulatory rule retrieval call."""
+    __tablename__ = "retrieval_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    log_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    organization_id: Mapped[Optional[str]] = mapped_column(String(64), index=True)
+    document_id: Mapped[Optional[str]] = mapped_column(String(64), index=True)
+    operation: Mapped[str] = mapped_column(String(32), default="search")
+    query_sha256: Mapped[Optional[str]] = mapped_column(String(64))
+    query_length: Mapped[int] = mapped_column(Integer, default=0)
+    mode: Mapped[str] = mapped_column(String(32), default="hybrid")
+    filters_json: Mapped[str] = mapped_column(Text, default="{}")
+    results_json: Mapped[str] = mapped_column(Text, default="[]")
+    dropped_json: Mapped[str] = mapped_column(Text, default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class AuditLog(Base):

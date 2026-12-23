@@ -454,7 +454,7 @@
       "name": "Knowledge Base & Vector Search",
       "item": [
         {
-          "name": "Vector Semantic Rule Search",
+          "name": "Vector Semantic + BM25 RRF Rule Search",
           "request": {
             "method": "POST",
             "header": [
@@ -483,7 +483,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"query_text\": \"Cyber incident reporting to CERT-In within 6 hours and SIEM logs\",\n  \"industry_category\": \"NBFC\",\n  \"domain_codes\": [\n    \"ITC\"\n  ],\n  \"top_k\": 5\n}"
+              "raw": "{\n  \"query_text\": \"Cyber incident reporting to CERT-In within 6 hours and SIEM logs\",\n  \"industry_category\": \"NBFC\",\n  \"domain_codes\": [\n    \"ITC\"\n  ],\n  \"top_k\": 5,\n  \"mode\": \"hybrid\"\n}"
             }
           }
         },
@@ -559,6 +559,31 @@
                 "v1",
                 "kb",
                 "ambiguities"
+              ]
+            }
+          }
+        },
+        {
+          "name": "List Retrieval Audit Logs (Reviewer/Admin)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/kb/retrieval-logs",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "kb",
+                "retrieval-logs"
               ]
             }
           }
@@ -888,6 +913,34 @@
                 "documents",
                 "{{document_id}}",
                 "evaluation"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Trace Finding Provenance (Quote Verified + Clause Text)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/documents/{{document_id}}/evaluations/{{evaluation_id}}/trace",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents",
+                "{{document_id}}",
+                "evaluations",
+                "{{evaluation_id}}",
+                "trace"
               ]
             }
           }
