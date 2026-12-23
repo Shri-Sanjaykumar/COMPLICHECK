@@ -2,36 +2,57 @@ services:
   postgres:
     image: pgvector/pgvector:pg16
     container_name: complicheck_main_postgres
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: complicheck
-      POSTGRES_PASSWORD: complicheck_change_me
-      POSTGRES_DB: complicheck
+      POSTGRES_USER: ${POSTGRES_USER:-complicheck}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.docker}
+      POSTGRES_DB: ${POSTGRES_DB:-complicheck}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_HOST_PORT:-5432}:5432"
     volumes:
       - pgdata_main:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U complicheck -d complicheck"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-complicheck} -d $${POSTGRES_DB:-complicheck}"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 12
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   backend:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile
     container_name: complicheck_main_backend
+    restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
+    env_file:
+      - .env.docker
     environment:
-      COMPLICHECK_ENV: production
-      COMPLICHECK_HOST: 0.0.0.0
-      COMPLICHECK_PORT: 8000
-      COMPLICHECK_DATABASE_URL: postgresql+psycopg2://complicheck:complicheck_change_me@postgres:5432/complicheck
-      COMPLICHECK_JWT_SECRET: replace-with-32-byte-random-secret-in-production
+      COMPLICHECK_DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-complicheck}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-complicheck}
+      COMPLICHECK_STORAGE_DIR: /app/storage/documents
+      COMPLICHECK_RULES_XLSX_PATH: /app/data/Master_Compliance_Rules_Dataset_v1.1_Validated-v2.xlsx
     ports:
-      - "8000:8000"
+      - "${BACKEND_HOST_PORT:-8000}:8000"
     volumes:
-      - ./storage:/app/storage
+      - storage_data:/app/storage
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; r = urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3); sys.exit(0 if r.status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   pgdata_main:
+  storage_data:

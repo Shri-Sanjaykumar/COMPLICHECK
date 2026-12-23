@@ -9,6 +9,9 @@ env/
 
 # Environment & Secrets
 .env
+.env.*
+!.env.example
+!.env.docker.example
 *.pem
 *.key
 

@@ -3,25 +3,29 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from typing import Generator
+from typing import Any, Dict, Generator, Optional
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import settings
 
 
 def _make_engine():
-    connect_args = {}
-    if settings.database_url.startswith("sqlite"):
-        connect_args["check_same_thread"] = False
-    eng = create_engine(
-        settings.database_url,
-        connect_args=connect_args,
-        future=True,
-        pool_pre_ping=True,
-    )
-    if settings.database_url.startswith("sqlite"):
+    is_sqlite = settings.database_url.startswith("sqlite")
+    engine_kwargs: Dict[str, Any] = {
+        "future": True,
+        "pool_pre_ping": True,
+    }
+    if is_sqlite:
+        engine_kwargs["connect_args"] = {"check_same_thread": False}
+    else:
+        engine_kwargs["pool_size"] = settings.db_pool_size
+        engine_kwargs["max_overflow"] = settings.db_max_overflow
+        engine_kwargs["pool_recycle"] = settings.db_pool_recycle
+
+    eng = create_engine(settings.database_url, **engine_kwargs)
+    if is_sqlite:
         @event.listens_for(eng, "connect")
         def _sqlite_pragmas(dbapi_conn, _conn_rec):
             cur = dbapi_conn.cursor()
@@ -37,6 +41,20 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expi
 
 class Base(DeclarativeBase):
     pass
+
+
+def check_database_health() -> tuple[bool, bool, Optional[str]]:
+    """Verify live database connectivity and pgvector availability on PostgreSQL."""
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+            pgvector_ok = False
+            if conn.dialect.name == "postgresql":
+                row = conn.execute(text("SELECT 1 FROM pg_extension WHERE extname = 'vector'")).fetchone()
+                pgvector_ok = bool(row)
+        return True, pgvector_ok, None
+    except Exception as exc:
+        return False, False, str(exc)
 
 
 def get_db() -> Generator[Session, None, None]:

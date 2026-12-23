@@ -122,10 +122,21 @@ def admin_create_user(
     return _create_user_record(db, payload=payload, actor=admin)
 
 
+def _extract_client_ip(request: Request) -> str:
+    if settings.trusted_proxy_headers:
+        xff = request.headers.get("x-forwarded-for", "").strip()
+        if xff:
+            return xff.split(",")[0].strip()
+        x_real = request.headers.get("x-real-ip", "").strip()
+        if x_real:
+            return x_real
+    return request.client.host if request.client else "unknown"
+
+
 @router.post("/login", response_model=TokenResponse)
 def login_user(payload: UserLoginRequest, request: Request, db: Session = Depends(get_db)):
     email = payload.email.strip().lower()
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = _extract_client_ip(request)
     rate_key = f"{client_ip}:{email}"
     check_login_rate_limit(rate_key)
 

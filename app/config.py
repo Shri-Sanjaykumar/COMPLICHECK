@@ -23,12 +23,17 @@ class Settings(BaseSettings):
     app_version: str = "1.0.0-phase1"
     host: str = "127.0.0.1"
     port: int = 8000
+    log_level: str = "INFO"
+    trusted_proxy_headers: bool = True
 
     jwt_secret: str = "dev-only-change-before-production-complicheck-secret-key-2026"
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 480
 
     database_url: str = f"sqlite:///{(BASE_DIR / 'complicheck_main.db').as_posix()}"
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
+    db_pool_recycle: int = 1800
     storage_dir: str = str(BASE_DIR / "storage" / "documents")
     cors_origins: str = "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:3000,http://localhost:3000"
     max_upload_bytes: int = 20 * 1024 * 1024  # 20 MB
@@ -42,6 +47,18 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> List[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    def validate_production_security(self) -> None:
+        """Fail fast in production when JWT secret is missing, short, or uses a placeholder."""
+        if self.env.strip().lower() != "production":
+            return
+        secret = (self.jwt_secret or "").strip()
+        bad_markers = ("dev-only", "replace-with", "changeme", "change-me", "secret-key-2026")
+        if len(secret) < 32 or any(marker in secret.lower() for marker in bad_markers):
+            raise RuntimeError(
+                "Refusing to start in production with an insecure COMPLICHECK_JWT_SECRET. "
+                "Provide a unique random secret of at least 32 characters."
+            )
 
     def ensure_dirs(self) -> None:
         os.makedirs(self.storage_dir, exist_ok=True)

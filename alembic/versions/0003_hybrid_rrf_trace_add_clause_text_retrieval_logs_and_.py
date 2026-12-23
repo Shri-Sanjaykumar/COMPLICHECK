@@ -39,7 +39,7 @@ def upgrade() -> None:
     op.add_column('compliance_rules', sa.Column('interpretation_note', sa.Text(), nullable=True))
     op.add_column('evaluation_results', sa.Column('retrieval_log_id', sa.String(length=64), nullable=True))
     op.add_column('evaluation_results', sa.Column('evidence_quote', sa.Text(), nullable=True))
-    op.add_column('evaluation_results', sa.Column('quote_verified', sa.Boolean(), nullable=False))
+    op.add_column('evaluation_results', sa.Column('quote_verified', sa.Boolean(), nullable=False, server_default=sa.false()))
     op.create_index(op.f('ix_evaluation_results_retrieval_log_id'), 'evaluation_results', ['retrieval_log_id'], unique=False)
     # ### end Alembic commands ###
 

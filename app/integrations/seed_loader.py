@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Dict, List, Set
 
 import openpyxl
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -120,6 +121,10 @@ def _slug_id(prefix: str, text: str) -> str:
 
 def seed_taxonomy_and_rules(db: Session) -> Dict[str, int]:
     """Idempotently seed categories, 12 domains, document types, and 113 Master Compliance Rules."""
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(982451)"))
+
     stats = {
         "categories": 0,
         "domains": 0,
