@@ -1,4 +1,4 @@
-"""Semantic Vectorizer: Offline Neural SentenceTransformer (when enabled) + Deterministic Hybrid 256d + HTTP Adapter."""
+"""Semantic Vectorizer: OpenAI Embeddings (256d), Offline SentenceTransformer, HTTP Adapter & Hybrid 256d."""
 
 from __future__ import annotations
 
@@ -11,6 +11,8 @@ from typing import List
 
 import httpx
 
+from app.config import settings
+
 EMBEDDING_DIM = 256
 EMBEDDING_MODEL_NAME = "complicheck-hybrid-256"
 
@@ -22,7 +24,9 @@ _STOPWORDS = {
 
 
 def get_active_embedder_info() -> tuple[str, int]:
-    mode = os.environ.get("COMPLICHECK_EMBEDDER_MODE", "hybrid").strip().lower()
+    mode = settings.resolved_embedder_mode
+    if mode == "openai" and settings.resolved_openai_api_key:
+        return settings.openai_embedding_model, EMBEDDING_DIM
     if mode == "sentence_transformer":
         model_id = os.environ.get("COMPLICHECK_ST_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
         st = _load_offline_st(model_id)
@@ -39,6 +43,13 @@ def _load_offline_st(model_id: str):
     return SentenceTransformer(model_id, device="cpu", local_files_only=True)
 
 
+def _normalize(vec: List[float]) -> List[float]:
+    norm = math.sqrt(sum(v * v for v in vec))
+    if norm == 0.0:
+        return [0.0 for _ in vec]
+    return [round(float(v) / norm, 6) for v in vec]
+
+
 def _signed_hash_bucket(token: str, dim: int) -> tuple[int, float]:
     digest = hashlib.blake2b(token.encode("utf-8"), digest_size=8).digest()
     val = int.from_bytes(digest, "little")
@@ -47,18 +58,64 @@ def _signed_hash_bucket(token: str, dim: int) -> tuple[int, float]:
     return idx, sign
 
 
+def _openai_embeddings_batch(texts: List[str], dim: int = EMBEDDING_DIM) -> List[List[float]]:
+    api_key = settings.resolved_openai_api_key
+    if not api_key:
+        raise RuntimeError("OpenAI embeddings selected but COMPLICHECK_OPENAI_API_KEY is not set.")
+    cleaned = [(t or " ")[:8000] for t in texts]
+    url = settings.openai_base_url.rstrip("/") + "/embeddings"
+    payload = {
+        "model": settings.openai_embedding_model,
+        "input": cleaned,
+        "dimensions": dim,
+    }
+    with httpx.Client(timeout=45.0, trust_env=False) as client:
+        resp = client.post(
+            url,
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json=payload,
+        )
+    if resp.status_code >= 400:
+        raise RuntimeError(f"OpenAI Embeddings API error ({resp.status_code}): {resp.text[:300]}")
+    data = resp.json().get("data", [])
+    ordered = sorted(data, key=lambda item: item.get("index", 0))
+    return [_normalize(item["embedding"]) for item in ordered]
+
+
+def compute_embeddings_batch(texts: List[str], dim: int = EMBEDDING_DIM) -> List[List[float]]:
+    """Batch-compute L2-normalized vectors efficiently across OpenAI, SentenceTransformer, or Hybrid 256d."""
+    if not texts:
+        return []
+    ext_url = os.environ.get("COMPLICHECK_EMBEDDING_URL", "").strip()
+    if ext_url:
+        return [compute_embedding(t, dim=dim) for t in texts]
+
+    mode = settings.resolved_embedder_mode
+    if mode == "openai" and settings.resolved_openai_api_key:
+        return _openai_embeddings_batch(texts, dim=dim)
+
+    if mode == "sentence_transformer":
+        model_id = os.environ.get("COMPLICHECK_ST_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
+        st = _load_offline_st(model_id)
+        rows = st.encode([t or "" for t in texts], normalize_embeddings=True)
+        return [[round(float(x), 6) for x in r.tolist()] for r in rows]
+
+    return [compute_embedding(t, dim=dim) for t in texts]
+
+
 def compute_embedding(text: str, dim: int = EMBEDDING_DIM) -> List[float]:
     """Compute an L2-normalized semantic vector for regulatory text or document paragraphs."""
     ext_url = os.environ.get("COMPLICHECK_EMBEDDING_URL", "").strip()
     if ext_url:
         with httpx.Client(timeout=20.0, trust_env=False) as client:
-            resp = client.post(ext_url, json={"input": text[:8000]})
+            resp = client.post(ext_url, json={"input": (text or "")[:8000]})
         resp.raise_for_status()
-        vec = resp.json()["embedding"]
-        norm = math.sqrt(sum(v * v for v in vec)) or 1.0
-        return [v / norm for v in vec]
+        return _normalize(resp.json()["embedding"])
 
-    mode = os.environ.get("COMPLICHECK_EMBEDDER_MODE", "hybrid").strip().lower()
+    mode = settings.resolved_embedder_mode
+    if mode == "openai" and settings.resolved_openai_api_key:
+        return _openai_embeddings_batch([text], dim=dim)[0]
+
     if mode == "sentence_transformer":
         model_id = os.environ.get("COMPLICHECK_ST_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
         st = _load_offline_st(model_id)
@@ -84,10 +141,7 @@ def compute_embedding(text: str, dim: int = EMBEDDING_DIM) -> List[float]:
                 idx, sign = _signed_hash_bucket(f"c:{w[j:j+4]}", dim)
                 vec[idx] += 0.8 * sign
 
-    norm = math.sqrt(sum(v * v for v in vec))
-    if norm == 0.0:
-        return vec
-    return [round(v / norm, 6) for v in vec]
+    return _normalize(vec)
 
 
 def cosine_similarity(vec_a: List[float], vec_b: List[float]) -> float:

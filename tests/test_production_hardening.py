@@ -32,3 +32,131 @@ def test_health_and_readiness_endpoints_report_live_database(client):
     r = client.get("/ready")
     assert r.status_code == 200
     assert r.json() == {"ready": True}
+
+
+def test_openai_chatgpt_adapter_guardrails_and_no_silent_fake_fallback(client, monkeypatch):
+    from types import SimpleNamespace
+    import httpx
+    from app.config import settings
+    from app.integrations import ai_adapter
+
+    monkeypatch.setattr(settings, "openai_api_key", "sk-test-safe-unit-key")
+    monkeypatch.setattr(settings, "openai_model", "gpt-4o-mini")
+    monkeypatch.setattr(settings, "embedder_mode", "hybrid")
+
+    # 1. Verify /health shows active openai_chatgpt model without leaking key
+    health = client.get("/health").json()
+    assert health["ai_adapter"] == "openai_chatgpt:gpt-4o-mini"
+    assert "sk-test" not in str(health)
+
+    # 2. Verify safety guardrails on ChatGPT JSON output (only redacted text sent, unverified rule_ids ignored)
+    captured_payloads = []
+
+    class _FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "content": (
+                                '{"assessments": ['
+                                '{"rule_id": "R-001", "compliance_status": "COMPLIANT", '
+                                '"explanation": "Board approves policy.", '
+                                '"evidence_quote": "Board approves annual risk policy.", '
+                                '"confidence": 0.91, "human_review_required": false},'
+                                '{"rule_id": "INVENTED-999", "compliance_status": "COMPLIANT", '
+                                '"explanation": "Fake rule", "evidence_quote": "Fake", "confidence": 0.99}'
+                                "]}"
+                            )
+                        }
+                    }
+                ]
+            }
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, headers=None, json=None):
+            captured_payloads.append(json)
+            return _FakeResp()
+
+    monkeypatch.setattr(httpx, "Client", _FakeClient)
+
+    doc = SimpleNamespace(industry_category="NBFC")
+    para = SimpleNamespace(
+        paragraph_id="DOC-1-P001-S0001",
+        page_number=1,
+        text="Board approves annual risk policy. Contact 9876543210.",
+        redacted_text="Board approves annual risk policy. Contact [REDACTED_PHONE].",
+    )
+    rule_obj = SimpleNamespace(
+        rule_id="R-001",
+        compliance_domain="Governance",
+        clause_reference="Clause 4",
+        clause_text="Board must approve risk policy annually.",
+        rule_description="Board Risk Management approval",
+        source_document="RBI SBR",
+        official_source_url="https://rbi.org.in",
+        evaluation_type="Policy",
+        assessment_limitation="",
+        requirement_classification="Directly Verifiable",
+        human_review_status="Verified",
+    )
+    out = ai_adapter._evaluate_paragraph_with_openai(
+        document=doc,
+        paragraph=para,
+        candidate_matches=[
+            {
+                "rule_id": "R-001",
+                "compliance_domain": "Governance",
+                "applicability_status": "Applicable",
+                "clause_reference": "Clause 4",
+                "clause_text": "Board must approve risk policy annually.",
+                "rule_description": "Board Risk Management approval",
+                "retrieval_log_id": "RTV-TEST1",
+                "rule_obj": rule_obj,
+            }
+        ],
+    )
+    assert len(out) == 1
+    assert out[0]["rule_id"] == "R-001"
+    assert out[0]["quote_verified"] is True
+    # Ensure raw phone number was never sent to OpenAI
+    sent_str = str(captured_payloads[0])
+    assert "9876543210" not in sent_str
+    assert "[REDACTED_PHONE]" in sent_str
+
+    # 3. Verify API error fails loudly instead of silently returning fake keyword matches
+    class _ErrResp:
+        status_code = 401
+        text = "Invalid API key"
+
+    class _ErrClient(_FakeClient):
+        def post(self, url, headers=None, json=None):
+            return _ErrResp()
+
+    monkeypatch.setattr(httpx, "Client", _ErrClient)
+    with pytest.raises(RuntimeError, match="OpenAI Chat API error \\(401\\)"):
+        ai_adapter._evaluate_paragraph_with_openai(
+            document=doc,
+            paragraph=para,
+            candidate_matches=[
+                {
+                    "rule_id": "R-001",
+                    "compliance_domain": "Governance",
+                    "applicability_status": "Applicable",
+                    "clause_reference": "Clause 4",
+                    "rule_description": "Board Risk Management approval",
+                    "rule_obj": rule_obj,
+                }
+            ],
+        )

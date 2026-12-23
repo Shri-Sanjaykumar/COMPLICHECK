@@ -1,12 +1,14 @@
 """Integration Adapter for AI Classification & Compliance Evaluation Services.
 
-Supports:
-  1. External HTTP AI service (when COMPLICHECK_AI_SERVICE_URL is set)
-  2. Built-in rule-grounded local adapter (for standalone execution & testing).
+Priority order:
+  1. External teammate HTTP AI service (when COMPLICHECK_AI_SERVICE_URL is configured)
+  2. Live OpenAI / ChatGPT JSON-grounded adapter using PII-redacted text (when COMPLICHECK_OPENAI_API_KEY / OPENAI_API_KEY is set)
+  3. Standalone deterministic rule-grounded fallback (offline tests / no-key local mode).
 """
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
@@ -18,6 +20,8 @@ from app.config import settings
 from app.models import ComplianceRule, Document, DocumentParagraph, DocumentType
 from app.vectordb.vector_store import semantic_rule_search
 
+_VALID_DOMAIN_CODES = {"GOV", "HR", "DPP", "ITC", "CMP", "CRD", "GRV", "BPO", "OUT", "PAY", "FIN", "DOC"}
+_VALID_STATUSES = {"COMPLIANT", "NON_COMPLIANT", "INSUFFICIENT_EVIDENCE", "NEEDS_REVIEW"}
 
 _DOMAIN_KEYWORDS: Dict[str, List[str]] = {
     "DPP": ["privacy", "personal data", "consent", "dpdp", "data protection", "retention", "erasure"],
@@ -50,6 +54,38 @@ def _text_has_unnegated_breach(text: str) -> bool:
     return False
 
 
+def _openai_chat_json(system_prompt: str, user_payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Call OpenAI Chat Completions API safely with strict JSON output."""
+    api_key = settings.resolved_openai_api_key
+    if not api_key:
+        raise RuntimeError("OpenAI API key is not configured.")
+    url = settings.openai_base_url.rstrip("/") + "/chat/completions"
+    body = {
+        "model": settings.openai_model,
+        "temperature": 0.0,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+        ],
+    }
+    try:
+        with httpx.Client(timeout=60.0, trust_env=False) as client:
+            resp = client.post(
+                url,
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                json=body,
+            )
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"OpenAI connection error: {type(exc).__name__}") from exc
+
+    if resp.status_code >= 400:
+        raise RuntimeError(f"OpenAI Chat API error ({resp.status_code}): {resp.text[:300]}")
+
+    raw_content = resp.json()["choices"][0]["message"]["content"]
+    return json.loads(raw_content)
+
+
 def suggest_document_classification(
     *,
     document: Document,
@@ -75,6 +111,39 @@ def suggest_document_classification(
             return resp.json()
         except httpx.HTTPError as exc:
             raise RuntimeError(f"External AI classification service error: {exc}") from exc
+
+    if settings.resolved_openai_api_key:
+        system_prompt = (
+            "You are a regulatory document classification assistant for Indian financial/BPO/Fintech compliance. "
+            "Classify the uploaded document ONLY into valid domain codes from: "
+            "GOV, HR, DPP, ITC, CMP, CRD, GRV, BPO, OUT, PAY, FIN, DOC. "
+            "Note: document classification is NOT proof of legal regulatory applicability. "
+            "Return strict JSON with keys: "
+            "suggested_category (string), suggested_domains (array of 1-3 codes), "
+            "suggested_doc_type (string), confidence (float 0.0-1.0), uncertainty_flag (boolean), note (string)."
+        )
+        out = _openai_chat_json(
+            system_prompt,
+            {
+                "industry_category": document.industry_category,
+                "filename": document.original_filename,
+                "title": document.title,
+                "custom_description": document.custom_description or "",
+                "redacted_excerpt": sample_text[:8000],
+            },
+        )
+        doms = [str(d).upper().strip() for d in out.get("suggested_domains", []) if str(d).upper().strip() in _VALID_DOMAIN_CODES]
+        if not doms:
+            doms = ["DOC"]
+        conf = max(0.0, min(1.0, float(out.get("confidence", 0.5))))
+        return {
+            "suggested_category": str(out.get("suggested_category") or document.industry_category),
+            "suggested_domains": doms[:3],
+            "suggested_doc_type": str(out.get("suggested_doc_type") or "Organization-Specific Policy")[:120],
+            "confidence": round(conf, 2),
+            "uncertainty_flag": bool(out.get("uncertainty_flag", conf < 0.65)),
+            "note": str(out.get("note") or "OpenAI suggestion only; confirm tags separately from regulatory applicability."),
+        }
 
     blob = f"{document.title} {document.custom_description or ''} {sample_text}".lower()
     scores: List[Tuple[str, int]] = []
@@ -156,6 +225,101 @@ def _extract_verified_quote(paragraph_text: str, rule_description: str, max_len:
     return quote, (quote in raw)
 
 
+def _evaluate_paragraph_with_openai(
+    *,
+    document: Document,
+    paragraph: DocumentParagraph,
+    candidate_matches: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Evaluate a PII-redacted paragraph strictly against retrieved rules via OpenAI ChatGPT."""
+    top_candidates = candidate_matches[:3]
+    cand_map = {m["rule_id"]: m for m in top_candidates}
+    system_prompt = (
+        "You are an Indian regulatory compliance auditor (RBI / DPDP / CERT-In / NPCI). "
+        "Evaluate ONLY the provided PII-redacted paragraph against EACH candidate regulatory rule provided. "
+        "Rules: "
+        "1. Never invent rule_ids; use ONLY the exact rule_id values supplied. "
+        "2. Do NOT assume regulatory applicability when classification/applicability is conditional/uncertain. "
+        "3. Never mark NON_COMPLIANT unless the paragraph explicitly contradicts the rule requirement; "
+        "when operational evidence or missing context is required, return INSUFFICIENT_EVIDENCE or NEEDS_REVIEW. "
+        "4. Extract `evidence_quote` as an EXACT verbatim substring from `paragraph_redacted_text`. "
+        "Return strict JSON: {\"assessments\": [{\"rule_id\": str, \"compliance_status\": "
+        "\"COMPLIANT\"|\"NON_COMPLIANT\"|\"INSUFFICIENT_EVIDENCE\"|\"NEEDS_REVIEW\", "
+        "\"explanation\": str, \"evidence_quote\": str, \"confidence\": float, \"human_review_required\": bool}]}"
+    )
+    payload = {
+        "industry_category": document.industry_category,
+        "paragraph_id": paragraph.paragraph_id,
+        "page_number": paragraph.page_number,
+        "paragraph_redacted_text": paragraph.redacted_text,
+        "candidate_rules": [
+            {
+                "rule_id": m["rule_id"],
+                "compliance_domain": m["compliance_domain"],
+                "applicability_status": m["applicability_status"],
+                "clause_reference": m["clause_reference"],
+                "clause_text": m.get("clause_text") or "",
+                "rule_description": m["rule_description"],
+                "evaluation_type": m.get("evaluation_type") or "",
+                "assessment_limitation": m.get("assessment_limitation") or "",
+                "requirement_classification": m.get("requirement_classification") or "",
+                "human_review_status": m.get("human_review_status") or "",
+            }
+            for m in top_candidates
+        ],
+    }
+    raw = _openai_chat_json(system_prompt, payload)
+    by_rule: Dict[str, Dict[str, Any]] = {}
+    for item in raw.get("assessments", []):
+        rid = str(item.get("rule_id", "")).strip()
+        if rid in cand_map:
+            by_rule[rid] = item
+
+    out: List[Dict[str, Any]] = []
+    for m in top_candidates:
+        rule: ComplianceRule = m["rule_obj"]
+        ai_item = by_rule.get(rule.rule_id, {})
+        status_val = str(ai_item.get("compliance_status", "NEEDS_REVIEW")).upper().strip()
+        if status_val not in _VALID_STATUSES:
+            status_val = "NEEDS_REVIEW"
+
+        req_cls = (rule.requirement_classification or "").lower()
+        rev_status = (rule.human_review_status or "").lower()
+        if ("uncertain" in req_cls or "flagged" in req_cls or "flagged" in rev_status) and status_val == "COMPLIANT":
+            status_val = "NEEDS_REVIEW"
+
+        quote = str(ai_item.get("evidence_quote") or "").strip()[:260]
+        if quote and (quote in paragraph.text or quote in paragraph.redacted_text):
+            quote_ok = True
+        else:
+            quote, quote_ok = _extract_verified_quote(paragraph.text, rule.rule_description)
+
+        explanation = str(ai_item.get("explanation") or "").strip() or (
+            f"Evaluated against {rule.rule_id} ({rule.clause_reference})."
+        )
+        review_req = bool(ai_item.get("human_review_required", status_val != "COMPLIANT")) or (status_val != "COMPLIANT")
+        conf = round(max(0.0, min(1.0, float(ai_item.get("confidence", 0.78)))), 2)
+
+        out.append(
+            {
+                "evaluation_id": f"EVL-{uuid.uuid4().hex[:10].upper()}",
+                "paragraph_id": paragraph.paragraph_id,
+                "page_number": paragraph.page_number,
+                "rule_id": rule.rule_id,
+                "compliance_status": status_val,
+                "explanation": explanation,
+                "source_reference": f"{rule.source_document} — {rule.clause_reference}",
+                "official_source_url": rule.official_source_url,
+                "retrieval_log_id": m.get("retrieval_log_id"),
+                "evidence_quote": quote,
+                "quote_verified": quote_ok,
+                "confidence": conf,
+                "human_review_required": review_req,
+            }
+        )
+    return out
+
+
 def evaluate_document_paragraphs(
     db: Session,
     *,
@@ -196,6 +360,7 @@ def evaluate_document_paragraphs(
         dt = db.query(DocumentType).filter_by(doc_type_id=document.document_type_id).first()
         resolved_doc_type_name = dt.name if dt else document.title
 
+    use_openai = bool(settings.resolved_openai_api_key)
     findings: List[Dict[str, Any]] = []
     for p in paragraphs:
         matches = _match_rules_for_document(
@@ -229,6 +394,16 @@ def evaluate_document_paragraphs(
                     "confidence": 0.5,
                     "human_review_required": True,
                 }
+            )
+            continue
+
+        if use_openai:
+            findings.extend(
+                _evaluate_paragraph_with_openai(
+                    document=document,
+                    paragraph=p,
+                    candidate_matches=matches,
+                )
             )
             continue
 

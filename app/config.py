@@ -44,6 +44,24 @@ class Settings(BaseSettings):
     processor_service_url: str = ""
     ai_service_url: str = ""
 
+    # Optional Live OpenAI / ChatGPT & Neural Embedding configuration (never hardcoded)
+    openai_api_key: str = ""
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_model: str = "gpt-4o-mini"
+    openai_embedding_model: str = "text-embedding-3-small"
+    embedder_mode: str = "auto"  # auto | openai | hybrid | sentence_transformer
+
+    @property
+    def resolved_openai_api_key(self) -> str:
+        return (self.openai_api_key or os.environ.get("OPENAI_API_KEY", "")).strip()
+
+    @property
+    def resolved_embedder_mode(self) -> str:
+        raw = (os.environ.get("COMPLICHECK_EMBEDDER_MODE") or self.embedder_mode or "auto").strip().lower()
+        if raw == "auto":
+            return "openai" if self.resolved_openai_api_key else "hybrid"
+        return raw
+
     @property
     def cors_origin_list(self) -> List[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

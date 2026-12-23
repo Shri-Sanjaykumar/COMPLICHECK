@@ -107,6 +107,11 @@ def healthcheck():
     db_ok, pgvector_ok, db_error = check_database_health()
     is_pg = settings.database_url.startswith("postgresql")
     backend_tag = "pgvector" if (is_pg and pgvector_ok) else ("postgres" if is_pg else "sqlite")
+    ai_mode = (
+        "external_http"
+        if settings.ai_service_url
+        else (f"openai_chatgpt:{settings.openai_model}" if settings.resolved_openai_api_key else "builtin_rule_grounded_engine")
+    )
     payload = {
         "status": "healthy" if db_ok else "degraded",
         "environment": settings.env,
@@ -118,7 +123,7 @@ def healthcheck():
         "pgvector_enabled": pgvector_ok,
         "processor_adapter": "external_http" if settings.processor_service_url else "builtin_document_processor",
         "vector_db": f"{backend_tag}_{emb_model}_{emb_dim}d_bm25_rrf",
-        "ai_adapter": "external_http" if settings.ai_service_url else "builtin_rule_grounded_engine",
+        "ai_adapter": ai_mode,
         "rules_dataset_present": Path(settings.rules_xlsx_path).exists(),
     }
     if not db_ok:
