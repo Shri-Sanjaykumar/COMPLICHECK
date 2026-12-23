@@ -211,11 +211,11 @@ CompliCheck operates as a decoupled, service-oriented backend API built with Fas
   \node[box, right=1.2cm of client] (gateway) {\textbf{FastAPI Security Gateway}\\JWT, RBAC, Rate Limit, Tenant Guard};
   \node[corebox, below=1.0cm of gateway] (orch) {\textbf{ComplianceOrchestrator}\\\texttt{app/orchestrator/pipeline.py}};
 
-  \node[box, below left=1.1cm and 1.1cm of orch] (proc) {\textbf{Document Processor}\\\texttt{app/processing/}\\PDF, DOCX, OCR, Segments};
-  \node[box, below=1.1cm of orch] (vec) {\textbf{Vector Store \& KB}\\\texttt{app/vectordb/}\\256d Embeddings, Semantic Search};
-  \node[box, below right=1.1cm and 1.1cm of orch] (ai) {\textbf{AI Engine Adapter}\\\texttt{app/integrations/}\\Classifier \& Rule Evaluator};
+  \node[box, below left=1.1cm and 1.1cm of orch] (proc) {\textbf{Document Processor}\\\texttt{app/processing/}\\PyMuPDF, DOCX, Tesseract OCR};
+  \node[box, below=1.1cm of orch] (vec) {\textbf{Vector Store \& KB}\\\texttt{app/vectordb/}\\Native \texttt{pgvector} + BM25 + RRF};
+  \node[box, below right=1.1cm and 1.1cm of orch] (ai) {\textbf{AI Engine Adapter}\\\texttt{app/integrations/}\\External / ChatGPT / Rule Engine};
 
-  \node[box, below=1.1cm of vec, minimum width=9.2cm] (db) {\textbf{Relational + Vector Database Layer}\\SQLite (Standalone) / PostgreSQL 16 + \texttt{pgvector} (18 Tables via Alembic) + Vault Storage};
+  \node[box, below=1.1cm of vec, minimum width=9.2cm] (db) {\textbf{Relational + Vector Database Layer}\\SQLite (Standalone) / PostgreSQL 16 + \texttt{pgvector} (19 Tables via Alembic) + Vault Storage};
 
   \draw[arrow] (client) -- (gateway);
   \draw[arrow] (gateway) -- (orch);
@@ -241,10 +241,10 @@ CompliCheck operates as a decoupled, service-oriented backend API built with Fas
 API Routing Layer & \texttt{app/api/main.py}, \texttt{app/api/routes/*.py} & Exposes secured REST endpoints for Auth, Organizations, Taxonomy, Documents, Knowledge Base, and Audit Logs. \\
 Pipeline Orchestrator & \texttt{app/orchestrator/pipeline.py} & Coordinates extraction, vector indexing, AI classification, rule matching, paragraph evaluation, and background tasks. \\
 Security \& Tenant Guard & \texttt{app/security/*.py} & Password hashing, HS256 JWT, RBAC, brute-force rate limiting, upload validation, Indian PII redaction, and security headers. \\
-Document Processing & \texttt{app/processing/*.py} & Extracts text blocks via PyMuPDF/DOCX with page numbers, OCR fallback, heading-aware splitting, and deterministic IDs. \\
-Vector Store \& KB & \texttt{app/vectordb/*.py} & Computes 256-dim L2-normalized hybrid embeddings and executes category/domain-filtered cosine similarity rule search. \\
-Service Adapters & \texttt{app/integrations/*.py} & Loads Excel master taxonomy/rules and bridges local engines or external HTTP microservices cleanly. \\
-Database \& Migrations & \texttt{app/models.py}, \texttt{alembic/versions/*} & 18 normalized relational/vector tables, Alembic schema migrations, and PostgreSQL + \texttt{pgvector} DDL. \\
+Document Processing & \texttt{app/processing/*.py} & Extracts text blocks via PyMuPDF/DOCX with page numbers, live Tesseract OCR on scanned PDFs (\texttt{is\_ocr}), heading-aware splitting, and deterministic IDs. \\
+Vector Store \& KB & \texttt{app/vectordb/*.py} & Computes 256-dim dense hybrid or OpenAI embeddings and executes native PostgreSQL \texttt{pgvector} \texttt{<=>} + BM25 + RRF (\texttt{k=60}) search. \\
+Service Adapters & \texttt{app/integrations/*.py} & Loads Excel master taxonomy/rules and routes AI evaluation cleanly to external HTTP service, safe OpenAI ChatGPT (\texttt{redacted\_text}), or rule-grounded fallback. \\
+Database \& Migrations & \texttt{app/models.py}, \texttt{alembic/versions/*} & 19 normalized relational/vector tables, Alembic schema migrations (\texttt{0001}--\texttt{0003}), and PostgreSQL + \texttt{pgvector} DDL. \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -340,7 +340,7 @@ The persistence tier uses a dual-compatible SQLAlchemy 2.0 ORM architecture that
 \end{longtable}
 
 \subsection{Dataset Seeding \& Schema Migration Governance}
-On application startup, \texttt{app/integrations/seed\_loader.py} reads the bundled validated workbook \texttt{data/Master\_Compliance\_Rules\_Dataset\_v1.1\_Validated-v2.xlsx} idempotently, populates all taxonomy and regulatory knowledge base tables, and invokes \texttt{index\_all\_rules()} to materialize the semantic vector store. Schema changes are versioned in \texttt{alembic/versions/} (\texttt{0001\_initial} and \texttt{0002\_validated\_rules}) and augmented in PostgreSQL by IVFFlat cosine indexes in \texttt{db/postgres\_schema.sql}.
+On application startup, \texttt{app/integrations/seed\_loader.py} reads the bundled validated workbook \texttt{data/Master\_Compliance\_Rules\_Dataset\_v1.1\_Validated-v2.xlsx} idempotently (protected by a PostgreSQL advisory lock), populates all taxonomy and regulatory knowledge base tables, and invokes \texttt{index\_all\_rules()} to materialize the semantic vector store. Schema changes are versioned in \texttt{alembic/versions/} (\texttt{0001\_initial}, \texttt{0002\_validated\_rules}, and \texttt{0003\_hybrid\_rrf\_trace}) and augmented in PostgreSQL by native \texttt{pgvector} \texttt{VECTOR(256)} IVFFlat cosine indexes in \texttt{db/postgres\_schema.sql}.
 
 \clearpage
 
@@ -358,7 +358,8 @@ On application startup, \texttt{app/integrations/seed\_loader.py} reads the bund
 \textbf{Method} & \textbf{Endpoint Path} & \textbf{Auth / Role} & \textbf{Description} \\
 \midrule
 \endhead
-\texttt{GET} & \texttt{/health} & Public & System health, orchestrator, adapter \& dataset telemetry. \\
+\texttt{GET} & \texttt{/health} & Public & Live DB ping, \texttt{pgvector} status, orchestrator \& AI adapter telemetry. \\
+\texttt{GET} & \texttt{/ready} & Public & Lightweight readiness probe returning \texttt{200} when DB responds. \\
 \texttt{POST} & \texttt{/api/v1/auth/register} & Public & Strict self-registration (\texttt{org\_user}, unbound org only). \\
 \texttt{POST} & \texttt{/api/v1/auth/bootstrap-admin} & One-Time & Provisions the initial platform administrator (if 0 exist). \\
 \texttt{POST} & \texttt{/api/v1/auth/users} & \texttt{admin} & Provisions \texttt{reviewer}, \texttt{admin}, or pre-bound accounts. \\
@@ -412,8 +413,8 @@ On application startup, \texttt{app/integrations/seed\_loader.py} reads the bund
 \section{Deployment \& Verification Summary}
 
 \begin{lstlisting}[language=bash]
-# 1. Start PostgreSQL + pgvector and CompliCheck Backend via Docker Compose
-docker compose up --build -d
+# 1. Start PostgreSQL + pgvector, Tesseract OCR & CompliCheck API via Docker
+./start_docker.ps1   # or: docker compose --env-file .env.docker up --build -d
 
 # 2. Or Run Standalone Development Server (Auto-Seeds SQLite + Swagger UI)
 python run.py

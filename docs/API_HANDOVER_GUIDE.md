@@ -24,8 +24,12 @@
 - **Backend Host:** Expose port `8000` via Cloudflare Tunnel or `ngrok http 8000`, and add the deployed frontend origin to `COMPLICHECK_CORS_ORIGINS`.
 - **Frontend Host:** Set `VITE_API_BASE_URL=https://<tunnel-url>` in React `.env`.
 
-### Option C — Local Standalone Mode
+### Option C — Local Standalone Mode (SQLite)
 - Run `python run.py` locally and point `VITE_API_BASE_URL=http://127.0.0.1:8000`.
+
+### Option D — Production Docker + PostgreSQL (`pgvector`) + Live Tesseract OCR
+- Run `.\start_docker.ps1` (or `docker compose --env-file .env.docker up -d --build`) to run FastAPI against PostgreSQL 16 (`pgvector`), Alembic migrations (`0001`–`0003`), and live Tesseract OCR for scanned PDFs.
+- Point `VITE_API_BASE_URL` to your active `BACKEND_HOST_PORT` (default `http://127.0.0.1:8000`, or `http://127.0.0.1:8010` on hosts where port `8000` is occupied by another service).
 
 ### React Axios / Fetch Helper Pattern
 ```ts
@@ -43,7 +47,8 @@ export function authHeaders(token: string) {
 - **Base URL:** `http://127.0.0.1:8000` (or `VITE_API_BASE_URL` when remote)
 - **Interactive Swagger UI:** `<BASE_URL>/docs`
 - **ReDoc UI:** `<BASE_URL>/redoc`
-- **Healthcheck:** `GET /health` *(no auth required)*
+- **Healthcheck:** `GET /health` *(no auth required — includes `database_connected`, `pgvector_enabled`, `vector_db`, `ai_adapter`)*
+- **Readiness Probe:** `GET /ready` *(no auth required — returns `{"ready": true}` when PostgreSQL/SQLite responds)*
 - **Authentication:** `Bearer` JWT (`HS256`, default expiry `480` minutes)
 - **Security Controls Active on All Protected Routes:**
   - Tenant isolation: `org_user` can only access their own `organization_id` (`403 Forbidden` otherwise)
@@ -432,12 +437,16 @@ const res = await fetch(`${API_BASE}/api/v1/documents/upload`, {
         "explanation": "Policy text alone cannot fully verify CR-NBFC-ITC-005. Cannot be fully assessed through documents alone – Additional verification required. Compare SIEM detection timestamps with reporting timestamps.",
         "source_reference": "Reserve Bank of India (Non-Banking Financial Companies – Cybersecurity, Technology: Risk, Resilience and Assurance Framework) Directions, 2026 — Para 141",
         "official_source_url": "https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=13592",
+        "retrieval_log_id": "RTV-9A84F1C2B012",
+        "evidence_quote": "Cyber incidents are reported to CERT-In within 6 hours.",
+        "quote_verified": true,
         "confidence": 0.78,
         "human_review_required": true
       }
     ]
   }
   ```
+- **Extracted Paragraph OCR Indicator:** `GET /api/v1/documents/{document_id}` returns `paragraphs[]` where each section includes `paragraph_id`, `page_number`, `heading_context`, `text`, and `is_ocr: boolean` (displays an `"OCR Extracted"` badge in UI when `is_ocr === true`).
 - **UI Color Mapping for `compliance_status`:**
   - `COMPLIANT` → Green
   - `NON_COMPLIANT` → Red

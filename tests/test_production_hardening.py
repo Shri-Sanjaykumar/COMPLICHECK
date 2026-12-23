@@ -160,3 +160,28 @@ def test_openai_chatgpt_adapter_guardrails_and_no_silent_fake_fallback(client, m
                 }
             ],
         )
+
+
+def test_handover_openapi_and_ts_client_full_endpoint_parity():
+    import json
+    import re
+    from pathlib import Path
+    from app.api.main import app
+
+    root = Path(__file__).resolve().parent.parent
+    spec = app.openapi()
+    live_paths = set(spec["paths"].keys())
+    live_ops = {(m.upper(), p) for p, d in spec["paths"].items() for m in d}
+    assert len(live_ops) == 40
+
+    docs_spec = json.loads((root / "docs" / "openapi.json").read_text(encoding="utf-8"))
+    handover_spec = json.loads((root / "handover" / "openapi.json").read_text(encoding="utf-8"))
+    assert docs_spec["paths"].keys() == live_paths
+    assert handover_spec["paths"].keys() == live_paths
+
+    ts_txt = (root / "handover" / "complicheckClient.ts").read_text(encoding="utf-8")
+    ts_literals = re.findall(r"(?:/api/v1/[^\s`\"'?]+|/health|/ready)", ts_txt)
+    normalized_ts = {re.sub(r"\$\{[^}]+\}", "{param}", lit.replace("${qs}", "")) for lit in ts_literals}
+    for p in live_paths:
+        expected_norm = re.sub(r"\{[^}]+\}", "{param}", p)
+        assert expected_norm in normalized_ts, f"Endpoint {p} missing from handover/complicheckClient.ts"
