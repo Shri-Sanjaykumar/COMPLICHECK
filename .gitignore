@@ -15,14 +15,14 @@ env/
 *.pem
 *.key
 
-# Local Databases, Runtime Uploads & Handover Archives
+# Local Databases & Runtime Uploads (track handover/ kit + zip)
 *.db
 *.db-shm
 *.db-wal
 storage/documents/
 storage/*.db*
-handover/
 *.zip
+!handover/CompliCheck_Frontend_Handover.zip
 
 # IDE / OS
 .vscode/
