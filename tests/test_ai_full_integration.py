@@ -68,6 +68,35 @@ def test_finding_kind_review_reasons_document_level_note_and_export(client):
     assert "Quote Verified" in csv_exp.text
 
 
+def test_post_negated_prohibition_clause_not_false_positive():
+    from app.integrations.ai_adapter import _text_has_unnegated_breach
+
+    assert _text_has_unnegated_breach("Skipping the KFS or skip the KFS is strictly prohibited.") is False
+    assert _text_has_unnegated_breach("Agents will skip the KFS and share without consent.") is True
+
+
+def test_upload_rejects_unknown_industry_category(client):
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={"email": "badcat@nbfc.in", "full_name": "Cat Tester", "password": "StrongPassword#2026"},
+    )
+    h = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+    org_id = client.post(
+        "/api/v1/organizations",
+        headers=h,
+        json={"name": "Valid NBFC", "industry_category": "NBFC"},
+    ).json()["org_id"]
+
+    res = client.post(
+        "/api/v1/documents/upload",
+        headers=h,
+        data={"organization_id": org_id, "upload_mode": "STRUCTURED", "title": "Invalid Cat", "industry_category": "Crypto"},
+        files={"file": ("ok.txt", b"Valid policy content.", "text/plain")},
+    )
+    assert res.status_code == 400
+    assert "Invalid industry_category" in res.json()["detail"]
+
+
 def test_gemini_adapter_guardrails_and_fail_loud(monkeypatch):
     from app.config import settings
     from app.integrations import ai_adapter

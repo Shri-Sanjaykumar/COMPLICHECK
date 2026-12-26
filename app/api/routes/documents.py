@@ -23,6 +23,7 @@ from app.models import (
     DocumentDomainTag,
     DocumentParagraph,
     EvaluationResult,
+    IndustryCategory,
     Organization,
     RegulatorySource,
     RetrievalLog,
@@ -146,6 +147,16 @@ async def upload_document(
     if mode not in {"STRUCTURED", "GENERIC"}:
         raise HTTPException(status_code=400, detail="upload_mode must be STRUCTURED or GENERIC")
 
+    resolved_cat = (industry_category or org.industry_category).strip()
+    valid_cats = {row[0] for row in db.query(IndustryCategory.code).all()} or {
+        "NBFC", "Lending Companies", "BPO / BPM", "Fintech"
+    }
+    if resolved_cat not in valid_cats:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid industry_category '{resolved_cat}'. Must be one of: {sorted(valid_cats)}",
+        )
+
     raw_bytes = await file.read()
     stored = validate_and_store_upload(
         organization_id=organization_id,
@@ -156,7 +167,6 @@ async def upload_document(
     doc_id = f"DOC-{uuid.uuid4().hex[:10].upper()}"
     parsed_domains = _normalize_domain_codes((domain_codes or "").split(","), require_non_empty=False)
     primary_dom = parsed_domains[0] if parsed_domains else None
-    resolved_cat = industry_category or org.industry_category
 
     doc = Document(
         document_id=doc_id,

@@ -71,8 +71,13 @@ _BREACH_CUES = [
 def _text_has_unnegated_breach(text: str) -> bool:
     for pat in _BREACH_CUES:
         for m in pat.finditer(text):
-            prefix = text[max(0, m.start() - 25) : m.start()].lower()
-            if any(neg in prefix for neg in ("no ", "not ", "never ", "prohibit", "forbid")):
+            prefix = text[max(0, m.start() - 35) : m.start()].lower()
+            suffix = text[m.end() : min(len(text), m.end() + 35)].lower()
+            # Restrict suffix check to the same clause/sentence
+            suffix_clause = re.split(r"[.;\n]", suffix, maxsplit=1)[0]
+            if any(neg in prefix for neg in ("no ", "not ", "never ", "prohibit", "forbid", "ban on ", "cannot ")):
+                continue
+            if any(neg in suffix_clause for neg in ("prohibit", "forbid", "not allowed", "not permitted", "never permitted", "barred", "banned")):
                 continue
             return True
     return False
