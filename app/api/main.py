@@ -107,11 +107,14 @@ def healthcheck():
     db_ok, pgvector_ok, db_error = check_database_health()
     is_pg = settings.database_url.startswith("postgresql")
     backend_tag = "pgvector" if (is_pg and pgvector_ok) else ("postgres" if is_pg else "sqlite")
-    ai_mode = (
-        "external_http"
-        if settings.ai_service_url
-        else (f"openai_chatgpt:{settings.openai_model}" if settings.resolved_openai_api_key else "builtin_rule_grounded_engine")
-    )
+    if settings.ai_service_url:
+        ai_mode = "external_http"
+    elif settings.resolved_openai_api_key:
+        ai_mode = f"openai_chatgpt:{settings.openai_model}"
+    elif settings.resolved_gemini_api_key:
+        ai_mode = f"gemini:{settings.gemini_model}"
+    else:
+        ai_mode = "builtin_rule_grounded_engine"
     payload = {
         "status": "healthy" if db_ok else "degraded",
         "environment": settings.env,

@@ -244,7 +244,7 @@ Security \& Tenant Guard & \texttt{app/security/*.py} & Password hashing, HS256 
 Document Processing & \texttt{app/processing/*.py} & Extracts text blocks via PyMuPDF/DOCX with page numbers, live Tesseract OCR on scanned PDFs (\texttt{is\_ocr}), heading-aware splitting, and deterministic IDs. \\
 Vector Store \& KB & \texttt{app/vectordb/*.py} & Computes 256-dim dense hybrid or OpenAI embeddings and executes native PostgreSQL \texttt{pgvector} \texttt{<=>} + BM25 + RRF (\texttt{k=60}) search. \\
 Service Adapters & \texttt{app/integrations/*.py} & Loads Excel master taxonomy/rules and routes AI evaluation cleanly to external HTTP service, safe OpenAI ChatGPT (\texttt{redacted\_text}), or rule-grounded fallback. \\
-Database \& Migrations & \texttt{app/models.py}, \texttt{alembic/versions/*} & 19 normalized relational/vector tables, Alembic schema migrations (\texttt{0001}--\texttt{0003}), and PostgreSQL + \texttt{pgvector} DDL. \\
+Database \& Migrations & \texttt{app/models.py}, \texttt{alembic/versions/*} & 19 normalized relational/vector tables, Alembic schema migrations (\texttt{0001}--\texttt{0004}), and PostgreSQL + \texttt{pgvector} DDL. \\
 \bottomrule
 \end{tabularx}
 \end{table}

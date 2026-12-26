@@ -524,7 +524,7 @@ def evaluate_document(
         }
 
     db.flush()
-    orchestrator.evaluate_document(db, doc=doc, domain_codes=doms, top_k_rules=payload.top_k_rules)
+    eval_out = orchestrator.evaluate_document(db, doc=doc, domain_codes=doms, top_k_rules=payload.top_k_rules)
     write_audit_log(
         db,
         action="DOCUMENT_EVALUATED",
@@ -532,9 +532,11 @@ def evaluate_document(
         resource_id=document_id,
         user=user,
         organization_id=doc.organization_id,
-        details={"evaluation_status": doc.evaluation_status, "domains": doms},
+        details={"evaluation_status": doc.evaluation_status, "domains": doms, "error": eval_out.get("error")},
     )
     db.commit()
+    if doc.evaluation_status == "FAILED":
+        raise HTTPException(status_code=502, detail=doc.evaluation_error or "Compliance evaluation failed")
     return get_document_evaluation(document_id=document_id, user=user, db=db)
 
 
@@ -625,13 +627,33 @@ def get_document_evaluation(
         "INSUFFICIENT_EVIDENCE": sum(1 for r in results if r.compliance_status == "INSUFFICIENT_EVIDENCE"),
         "NEEDS_REVIEW": sum(1 for r in results if r.compliance_status == "NEEDS_REVIEW"),
     }
+    missing_doc_count = sum(1 for r in results if r.finding_kind == "MISSING_DOCUMENT")
+    missing_info_count = sum(1 for r in results if r.finding_kind == "MISSING_INFORMATION")
+    if summary["NON_COMPLIANT"] > 0:
+        doc_level_note = (
+            f"Found {summary['NON_COMPLIANT']} paragraph-level conflict(s); "
+            "verify whether mitigating controls exist in other uploaded documents before closing."
+        )
+    elif missing_doc_count > 0:
+        doc_level_note = (
+            "One or more paragraphs reference supporting documents not matched in this view; "
+            "verify the full organization document corpus rather than treating missing documents as non-compliance."
+        )
+    else:
+        doc_level_note = "No direct paragraph-level conflicts detected; confirm regulatory applicability before final sign-off."
+
     return {
         "document_id": doc.document_id,
         "organization_id": doc.organization_id,
         "title": doc.title,
         "industry_category": doc.industry_category,
+        "applicability_confirmed": doc.applicability_status == "Applicable",
         "evaluation_status": doc.evaluation_status,
+        "evaluation_error": doc.evaluation_error,
         "summary": summary,
+        "missing_document_count": missing_doc_count,
+        "missing_information_count": missing_info_count,
+        "document_level_note": doc_level_note,
         "total_findings": len(results),
         "findings": [
             {
@@ -641,6 +663,9 @@ def get_document_evaluation(
                 "page_number": r.page_number,
                 "rule_id": r.rule_id,
                 "compliance_status": r.compliance_status,
+                "finding_kind": r.finding_kind,
+                "missing_items": json.loads(r.missing_items_json or "[]"),
+                "review_reasons": json.loads(r.review_reasons_json or "[]"),
                 "explanation": r.explanation,
                 "source_reference": r.source_reference,
                 "official_source_url": r.official_source_url,
@@ -692,6 +717,9 @@ def trace_evaluation_finding(
         "evaluation": {
             "evaluation_id": finding.evaluation_id,
             "compliance_status": finding.compliance_status,
+            "finding_kind": finding.finding_kind,
+            "missing_items": json.loads(finding.missing_items_json or "[]"),
+            "review_reasons": json.loads(finding.review_reasons_json or "[]"),
             "explanation": finding.explanation,
             "confidence": finding.confidence,
             "human_review_required": finding.human_review_required,
@@ -822,13 +850,16 @@ def export_document_evaluation(
     writer = csv.writer(buf)
     writer.writerow([
         "Evaluation ID", "Document ID", "Paragraph ID", "Page", "Rule ID",
-        "Compliance Status", "Human Review Required", "Reviewed By",
+        "Compliance Status", "Finding Kind", "Quote Verified", "Evidence Quote",
+        "Missing Items", "Review Reasons", "Human Review Required", "Reviewed By",
         "Reviewer Notes", "Source Reference", "Official URL", "Explanation",
     ])
     for f in data["findings"]:
         writer.writerow([
             f["evaluation_id"], f["document_id"], f["paragraph_id"], f["page_number"],
-            f["rule_id"], f["compliance_status"], f["human_review_required"],
+            f["rule_id"], f["compliance_status"], f.get("finding_kind", ""), f.get("quote_verified", False),
+            f.get("evidence_quote") or "", "; ".join(f.get("missing_items") or []),
+            "; ".join(f.get("review_reasons") or []), f["human_review_required"],
             f["reviewed_by"] or "", f["reviewer_notes"] or "",
             f["source_reference"] or "", f["official_source_url"] or "", f["explanation"],
         ])

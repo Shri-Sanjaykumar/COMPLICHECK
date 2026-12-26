@@ -44,16 +44,22 @@ class Settings(BaseSettings):
     processor_service_url: str = ""
     ai_service_url: str = ""
 
-    # Optional Live OpenAI / ChatGPT & Neural Embedding configuration (never hardcoded)
+    # Optional Live OpenAI / ChatGPT, Gemini & Neural Embedding configuration (never hardcoded)
     openai_api_key: str = ""
     openai_base_url: str = "https://api.openai.com/v1"
     openai_model: str = "gpt-4o-mini"
     openai_embedding_model: str = "text-embedding-3-small"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
     embedder_mode: str = "auto"  # auto | openai | hybrid | sentence_transformer
 
     @property
     def resolved_openai_api_key(self) -> str:
         return (self.openai_api_key or os.environ.get("OPENAI_API_KEY", "")).strip()
+
+    @property
+    def resolved_gemini_api_key(self) -> str:
+        return (self.gemini_api_key or os.environ.get("GEMINI_API_KEY", "")).strip()
 
     @property
     def resolved_embedder_mode(self) -> str:

@@ -13,11 +13,11 @@
 - **Document Processing (`app/processing/`):**
   - Page-preserving PDF (`PyMuPDF` + `pypdf` fallback), live Tesseract OCR (`pytesseract` + `PyMuPDF` `get_pixmap`) for scanned PDFs, DOCX (paragraphs + tables), and UTF-8 TXT/MD extraction, heading-aware paragraph segmentation, deterministic `paragraph_id` generation (`{document_id}-P{page:03d}-S{section:04d}`), `is_ocr` tracking, and encrypted/corrupted PDF error handling.
 - **Database & Vector Store (`app/models.py`, `app/vectordb/`, `alembic/`, `db/postgres_schema.sql`):**
-  - Full 19-table relational schema managed via SQLAlchemy 2.0 + Alembic migrations (`0001_initial` through `0003_hybrid_rrf_trace`), paired with native PostgreSQL `pgvector` `<=>` cosine distance queries + BM25 + Reciprocal Rank Fusion (`RRF, k=60`), retrieval audit logging (`retrieval_logs`), and `/api/v1/kb/*` search & provenance APIs.
+  - Full 19-table relational schema managed via SQLAlchemy 2.0 + Alembic migrations (`0001_initial` through `0004_ai_finding_taxonomy`), paired with native PostgreSQL `pgvector` `<=>` cosine distance queries + BM25 + Reciprocal Rank Fusion (`RRF, k=60`), retrieval audit logging (`retrieval_logs`), and `/api/v1/kb/*` search & provenance APIs.
 - **Taxonomy & Regulatory Knowledge Base (`app/integrations/seed_loader.py`, `data/`):**
   - Auto-seeds 4 Industry Categories, 12 Compliance Domains, Document Types + `OTHER_ORG_SPECIFIC` / `GENERIC_UPLOAD` options, 36 Regulatory Sources, 113 Validated Compliance Rules (including verbatim `clause_text` and `Applicable` / `Conditional` / `Uncertain` classifications), 257 Evidence Mappings, 452 Applicability Conditions, and 32 Ambiguity Logs from `data/Master_Compliance_Rules_Dataset_v1.1_Validated-v2.xlsx`.
 - **AI Classification & Compliance Evaluation (`app/integrations/ai_adapter.py`):**
-  - Priority order: (1) External AI microservice (`COMPLICHECK_AI_SERVICE_URL`), (2) Live OpenAI/ChatGPT adapter (`COMPLICHECK_OPENAI_API_KEY`) using strictly PII-redacted text + retrieved rule grounding + Python `quote_verified` checks, (3) Offline rule-grounded fallback engine (`COMPLIANT`, `NON_COMPLIANT`, `INSUFFICIENT_EVIDENCE`, `NEEDS_REVIEW`).
+  - Priority order: (1) External AI microservice (`COMPLICHECK_AI_SERVICE_URL` supporting `/classify`+`/evaluate` and `/v1/audits/run`), (2) Live OpenAI/ChatGPT (`COMPLICHECK_OPENAI_API_KEY`) or Google Gemini (`COMPLICHECK_GEMINI_API_KEY`) using strictly PII-redacted text + retrieved rule grounding + Python `quote_verified` checks, (3) Corpus-aware offline rule-grounded engine distinguishing `COMPLIANT`, `NON_COMPLIANT`, `MISSING_DOCUMENT`, `MISSING_INFORMATION`, and `NEEDS_REVIEW`.
 
 ## Quick Start & Tests
 ```powershell

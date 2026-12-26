@@ -143,13 +143,14 @@ class ComplianceOrchestrator:
                 domain_codes=domain_codes,
                 top_k_rules=top_k_rules,
             )
-            para_map = {p.paragraph_id: p.text for p in doc.paragraphs}
+            para_map = {p.paragraph_id: (p.text, p.redacted_text) for p in doc.paragraphs}
             db.query(EvaluationResult).filter_by(document_id=doc.document_id).delete()
             for f in findings:
                 eq = f.get("evidence_quote")
                 pid = f["paragraph_id"]
-                p_txt = para_map.get(pid, "")
-                qv = bool(eq and p_txt and eq in p_txt)
+                p_txt, p_red = para_map.get(pid, ("", ""))
+                eq_norm = " ".join((eq or "").split()).lower()
+                qv = bool(eq_norm and (eq_norm in " ".join(p_txt.split()).lower() or eq_norm in " ".join(p_red.split()).lower()))
                 db.add(
                     EvaluationResult(
                         evaluation_id=f["evaluation_id"],
@@ -159,6 +160,9 @@ class ComplianceOrchestrator:
                         page_number=f["page_number"],
                         rule_id=f["rule_id"],
                         compliance_status=f["compliance_status"],
+                        finding_kind=f.get("finding_kind", "UNCERTAIN"),
+                        missing_items_json=json.dumps(f.get("missing_items", [])),
+                        review_reasons_json=json.dumps(f.get("review_reasons", [])),
                         explanation=f["explanation"],
                         source_reference=f.get("source_reference"),
                         official_source_url=f.get("official_source_url"),

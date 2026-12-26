@@ -418,6 +418,7 @@ const res = await fetch(`${API_BASE}/api/v1/documents/upload`, {
     "organization_id": "ORG-8C45C55F",
     "title": "Cyber & Privacy Policy",
     "industry_category": "NBFC",
+    "applicability_confirmed": false,
     "evaluation_status": "COMPLETED",
     "summary": {
       "COMPLIANT": 0,
@@ -425,6 +426,9 @@ const res = await fetch(`${API_BASE}/api/v1/documents/upload`, {
       "INSUFFICIENT_EVIDENCE": 6,
       "NEEDS_REVIEW": 0
     },
+    "missing_document_count": 1,
+    "missing_information_count": 5,
+    "document_level_note": "One or more paragraphs reference supporting documents not matched in this view; verify the full organization document corpus rather than treating missing documents as non-compliance.",
     "total_findings": 6,
     "findings": [
       {
@@ -434,6 +438,9 @@ const res = await fetch(`${API_BASE}/api/v1/documents/upload`, {
         "page_number": 1,
         "rule_id": "CR-NBFC-ITC-005",
         "compliance_status": "INSUFFICIENT_EVIDENCE",
+        "finding_kind": "MISSING_INFORMATION",
+        "missing_items": ["SIEM logs"],
+        "review_reasons": ["applicability_not_confirmed", "missing_required_information"],
         "explanation": "Policy text alone cannot fully verify CR-NBFC-ITC-005. Cannot be fully assessed through documents alone – Additional verification required. Compare SIEM detection timestamps with reporting timestamps.",
         "source_reference": "Reserve Bank of India (Non-Banking Financial Companies – Cybersecurity, Technology: Risk, Resilience and Assurance Framework) Directions, 2026 — Para 141",
         "official_source_url": "https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=13592",

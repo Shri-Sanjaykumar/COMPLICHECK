@@ -19,7 +19,7 @@ The CompliCheck backend uses **pluggable service adapters** inside `app/integrat
 
 ## 2. Database & Vector Store Contract (`app/models.py`, `app/vectordb/`, `alembic/`)
 **Config Variable:** `COMPLICHECK_DATABASE_URL`  
-**Schema Governance:** Managed via SQLAlchemy 2.0 ORM (`app/models.py`), versioned Alembic migrations (`alembic/versions/0001_initial_initial_schema.py`), and PostgreSQL + `pgvector` DDL (`db/postgres_schema.sql`).
+**Schema Governance:** Managed via SQLAlchemy 2.0 ORM (`app/models.py`), versioned Alembic migrations (`alembic/versions/0001_initial` through `0004_ai_finding_taxonomy`), and PostgreSQL + `pgvector` DDL (`db/postgres_schema.sql`).
 
 **Production Switch to PostgreSQL + `pgvector`:**
 1. Set `COMPLICHECK_DATABASE_URL=postgresql+psycopg2://<user>:<pass>@<host>:5432/complicheck`.
@@ -29,8 +29,12 @@ The CompliCheck backend uses **pluggable service adapters** inside `app/integrat
 ---
 
 ## 3. AI Classification & Evaluation Contract (`app/integrations/ai_adapter.py`)
-**Built-in Engine:** Hybrid vector-grounded classifier and negated-clause evaluator.  
-**External Service Mode:** Set `COMPLICHECK_AI_SERVICE_URL=http://127.0.0.1:8002` in `.env`.
+**Built-in Engine:** Corpus-aware rule-grounded classifier and evaluator (or live OpenAI ChatGPT / Google Gemini when API keys are set).  
+**External Service Mode:** Set `COMPLICHECK_AI_SERVICE_URL=http://127.0.0.1:8002` in `.env` (supports both `/classify` + `/evaluate` AND `/v1/audits/run`).
+
+### Contract C: `POST /v1/audits/run` (Unified Classification + Audit Report Service)
+- Automatically used if `COMPLICHECK_AI_SERVICE_URL` ends with `/v1/audits/run` or if `/classify` / `/evaluate` returns `404`/`405`.
+- Sends `{ audit_id, document_id, filename, document_text, paragraphs, industry_category_override, compliance_domains_override, available_document_types, applicability_confirmed, top_k }` with header `X-Organization-ID` and normalizes `{ classification, report }` into `EvaluationResult` records.
 
 ### Contract A: `POST /classify` (Generic Document Classification)
 - **Request:** `{ document_id, filename, title, custom_description, industry_category, text }` *(Note: `text` is PII-redacted by `app/security/pii_redactor.py` before leaving the backend.)*
